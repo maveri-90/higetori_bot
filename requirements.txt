@@ -1,0 +1,38 @@
+# Binance API & WebSocket
+python-binance==1.0.19
+websockets==12.0
+
+# データ処理
+pandas==2.1.4
+numpy==1.26.2
+
+# 非同期処理
+asyncio==3.4.3
+aiohttp==3.9.1
+
+# 環境変数管理
+python-dotenv==1.0.0
+
+# ロギング
+loguru==0.7.2
+
+# データベース
+sqlalchemy==2.0.23
+alembic==1.13.1
+
+# 技術指標計算
+ta-lib==0.4.29
+talib-binary==0.4.26
+
+# 設定管理
+pydantic==2.5.2
+pydantic-settings==2.1.0
+
+# テスト
+pytest==7.4.3
+pytest-asyncio==0.21.1
+
+# 開発ツール
+black==23.11.0
+flake8==6.1.0
+mypy==1.7.1
