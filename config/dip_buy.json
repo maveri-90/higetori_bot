@@ -1,0 +1,42 @@
+{
+  "_説明": "押し目買い戦略の設定。strategy は全プロファイル共通、profiles は取引所ごとの手数料・注文単位。手数料と最小注文数量は必ず各取引所の公式ページで最新値を確認すること。",
+  "strategy": {
+    "entry_atr_k": 2.5,
+    "ladder_atr": [0.5, 1.5, 3.0],
+    "ladder_w": [0.25, 0.35, 0.40],
+    "order_expiry_h": 12,
+    "stop_atr": 1.5,
+    "tp1_frac": 0.5,
+    "tp2_gain": 0.03,
+    "time_stop_h": 48,
+    "risk_per_trade": 0.015,
+    "daily_loss_halt": -0.04,
+    "weekly_loss_halt": -0.08
+  },
+  "profiles": {
+    "bitbank": {
+      "_出典": "比較記事の値（要公式確認）: メイカー -0.02% / テイカー 0.12%",
+      "maker_fee": -0.0002,
+      "taker_fee": 0.0012,
+      "slippage": 0.0005,
+      "min_qty": 0.0001,
+      "qty_step": 0.0001
+    },
+    "gmo": {
+      "_出典": "比較記事の値に幅があるため保守的に設定（要公式確認）: メイカー -0.01% / テイカー 0.09%",
+      "maker_fee": -0.0001,
+      "taker_fee": 0.0009,
+      "slippage": 0.0005,
+      "min_qty": 0.0001,
+      "qty_step": 0.0001
+    },
+    "binance": {
+      "_出典": "参考用（BTC/USDT の長期データ検証向け）。日本居住者の利用可否は要確認",
+      "maker_fee": 0.001,
+      "taker_fee": 0.001,
+      "slippage": 0.0003,
+      "min_qty": 0.00001,
+      "qty_step": 0.00001
+    }
+  }
+}

@@ -1,0 +1,134 @@
+"""押し目買い戦略のコマンドライン（main.py から呼ばれる）。
+
+  python main.py fetch     --exchange bitbank --symbol BTC/JPY --since 2018-01-01
+  python main.py backtest  --data data/bitbank_BTCJPY_1h.csv [--periods] [--walk-forward]
+  python main.py backtest  --synthetic            # 動作確認用の合成データ
+  python main.py paper     --exchange bitbank --symbol BTC/JPY
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+import pandas as pd
+
+from src.strategy.dip_buy import load_params
+
+DEFAULT_CONFIG = os.path.join("config", "dip_buy.json")
+RESULT_DIR = "backtest_results"
+
+
+def _common(ap: argparse.ArgumentParser) -> None:
+    ap.add_argument("--config", default=DEFAULT_CONFIG)
+    ap.add_argument("--profile", default="bitbank", help="config の profiles のキー（手数料・注文単位）")
+    ap.add_argument("--cash", type=float, default=100_000, help="初期資金（円。USDT建てデータならUSDT）")
+    ap.add_argument("--set", nargs="*", default=[], metavar="KEY=VALUE",
+                    help="パラメータの一時上書き。例: --set entry_atr_k=3 time_stop_h=24")
+
+
+def _params(a):
+    over = {}
+    for kv in a.set:
+        k, v = kv.split("=", 1)
+        over[k] = json.loads(v)
+    return load_params(a.config, a.profile, over)
+
+
+def cmd_fetch(argv):
+    from src.utils.market_data import fetch_ohlcv_range
+
+    ap = argparse.ArgumentParser(prog="main.py fetch")
+    ap.add_argument("--exchange", default="bitbank")
+    ap.add_argument("--symbol", default="BTC/JPY")
+    ap.add_argument("--since", default="2018-01-01")
+    ap.add_argument("--out", default=None)
+    a = ap.parse_args(argv)
+    since = int(pd.Timestamp(a.since, tz="UTC").timestamp() * 1000)
+    try:
+        df = fetch_ohlcv_range(a.exchange, a.symbol, "1h", since, verbose=True)
+    except Exception as e:
+        print(f"❌ データ取得に失敗しました: {e}")
+        print("   ネットワーク接続・取引所名・通貨ペア（例: bitbank は BTC/JPY）を確認してください")
+        sys.exit(1)
+    out = a.out or os.path.join("data", f"{a.exchange}_{a.symbol.replace('/', '')}_1h.csv")
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    df.to_csv(out, index=False)
+    print(f"✅ {len(df)} 本を保存しました -> {out}")
+
+
+def cmd_backtest(argv):
+    from src.backtest.runner import fmt_metrics, run_backtest, run_periods, walk_forward
+    from src.utils.market_data import load_csv, synthetic
+
+    ap = argparse.ArgumentParser(prog="main.py backtest")
+    _common(ap)
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--data", help="1時間足 CSV（main.py fetch で作成）")
+    src.add_argument("--synthetic", action="store_true", help="動作確認用の合成データを使う")
+    ap.add_argument("--start")
+    ap.add_argument("--end")
+    ap.add_argument("--periods", action="store_true", help="過去の暴落局面ごとに評価")
+    ap.add_argument("--walk-forward", action="store_true", help="ウォークフォワード検証")
+    ap.add_argument("--train-days", type=int, default=365)
+    ap.add_argument("--test-days", type=int, default=90)
+    a = ap.parse_args(argv)
+
+    p = _params(a)
+    if a.synthetic:
+        df = synthetic()
+        print("⚠️ 合成データ（ランダム生成）での実行です。動作確認用で、成績に意味はありません。")
+    else:
+        df = load_csv(a.data)
+    gaps = int((df.index.to_series().diff() > pd.Timedelta(hours=1)).sum())
+    print(f"📈 データ: {df.index[0]:%Y-%m-%d} 〜 {df.index[-1]:%Y-%m-%d}  {len(df)} 本  (欠損箇所 {gaps})")
+    print(f"⚙️  profile={a.profile}  maker={p.maker_fee:+.4%}  taker={p.taker_fee:.4%}  初期資金 {a.cash:,.0f}")
+    os.makedirs(RESULT_DIR, exist_ok=True)
+
+    eng, eq, m = run_backtest(df, p, a.cash, a.start, a.end)
+    print("\n=== 全期間 ===")
+    print(fmt_metrics(m))
+    if eng.trades:
+        tr = pd.DataFrame(eng.trades)
+        for c in ["signal_ts", "entry_ts", "exit_ts"]:
+            tr[c] = pd.to_datetime(tr[c], unit="ms", utc=True).dt.tz_convert("Asia/Tokyo")
+        tr.to_csv(os.path.join(RESULT_DIR, "trades.csv"), index=False)
+    eq.to_csv(os.path.join(RESULT_DIR, "equity.csv"))
+
+    if a.periods:
+        res = run_periods(df, p, a.cash)
+        if not res:
+            print("\n（データに含まれる暴落局面がありません）")
+        for name, pm in res:
+            print(f"\n=== {name} ===")
+            print(fmt_metrics(pm))
+
+    if a.walk_forward:
+        print(f"\n=== ウォークフォワード（学習{a.train_days}日 → 検証{a.test_days}日） ===")
+        table, curve, _ = walk_forward(df, p, a.cash, train_days=a.train_days, test_days=a.test_days)
+        ret = curve.iloc[-1] / a.cash - 1
+        dd = float((curve / curve.cummax() - 1).min())
+        print(f"\n  検証期間のみをつないだ成績: リターン {ret*100:+.2f}%  最大DD {dd*100:.2f}%")
+        table.to_csv(os.path.join(RESULT_DIR, "walk_forward.csv"), index=False)
+        curve.to_csv(os.path.join(RESULT_DIR, "walk_forward_equity.csv"))
+    print(f"\n💾 結果を {RESULT_DIR}/ に保存しました")
+
+
+def cmd_paper(argv):
+    from src.trading.paper_dip_bot import PaperDipBot
+
+    ap = argparse.ArgumentParser(prog="main.py paper")
+    _common(ap)
+    ap.add_argument("--exchange", default="bitbank")
+    ap.add_argument("--symbol", default="BTC/JPY")
+    ap.add_argument("--state-dir", default="trading_data")
+    ap.add_argument("--once", action="store_true", help="1回だけ処理して終了（cron 等で使う場合）")
+    a = ap.parse_args(argv)
+    p = _params(a)
+    print(f"📝 ペーパートレード: {a.exchange} {a.symbol}  profile={a.profile}（実際の注文は出しません）")
+    sys.stdout.flush()
+    PaperDipBot(p, a.exchange, a.symbol, a.cash, a.state_dir).run(once=a.once)
+
+
+COMMANDS = {"fetch": cmd_fetch, "backtest": cmd_backtest, "paper": cmd_paper}

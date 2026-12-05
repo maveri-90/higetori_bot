@@ -1,3 +1,6 @@
+# 取引所API（押し目買い戦略のデータ取得・ペーパートレード）
+ccxt>=4.4
+
 # Binance API & WebSocket
 python-binance==1.0.19
 websockets==12.0

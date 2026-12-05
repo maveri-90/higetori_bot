@@ -1,0 +1,177 @@
+"""押し目買い戦略のバックテスト・評価指標・ウォークフォワード検証。"""
+from __future__ import annotations
+
+import itertools
+from dataclasses import replace
+
+import numpy as np
+import pandas as pd
+
+from src.strategy.dip_buy import Engine, Params, compute_indicators
+from src.utils.market_data import index_ms
+
+# 過去の主な下落局面（UTC）。検証データに含まれる範囲だけ評価する
+CRASH_PERIODS = [
+    ("2018年 弱気相場", "2018-01-01", "2018-12-31"),
+    ("2020年3月 コロナショック", "2020-02-15", "2020-04-30"),
+    ("2021年5月 急落", "2021-04-15", "2021-07-31"),
+    ("2022年 LUNA・FTX", "2022-04-01", "2022-12-31"),
+]
+
+
+def simulate(ind: pd.DataFrame, p: Params, cash: float, start=None, end=None,
+             close_at_end: bool = True) -> tuple[Engine, pd.Series]:
+    """インジケーター計算済みの DataFrame を1本ずつエンジンに流す。
+    インジケーターは全期間で計算しておき、評価だけを期間で切る（ウォームアップ不足を防ぐ）。"""
+    sub = ind.loc[start:end]
+    eng = Engine(p, cash)
+    eq = np.empty(len(sub))
+    ts_ms = index_ms(sub.index)
+    cols = [sub[c].to_numpy() for c in ["open", "high", "low", "close", "ema", "atr", "signal", "bear"]]
+    for i in range(len(sub)):
+        o, h, l, c, ema, atr, sig, bear = (col[i] for col in cols)
+        eng.step(int(ts_ms[i]), o, h, l, c, ema, atr, bool(sig), bool(bear))
+        eq[i] = eng.last_eq
+    if close_at_end and len(sub):
+        eng.close_all(int(ts_ms[-1]), float(sub["close"].iloc[-1]))
+        eq[-1] = eng.last_eq
+    return eng, pd.Series(eq, index=sub.index, name="equity")
+
+
+def max_drawdown(eq: pd.Series) -> float:
+    if eq.empty:
+        return 0.0
+    return float((eq / eq.cummax() - 1).min())
+
+
+def metrics(eng: Engine, eq: pd.Series, price: pd.Series, cash: float) -> dict:
+    tr = pd.DataFrame(eng.trades)
+    n = len(tr)
+    wins = tr[tr.pnl > 0] if n else tr
+    losses = tr[tr.pnl <= 0] if n else tr
+    gross_loss = -losses.pnl.sum() if n else 0.0
+    rets = eq.pct_change().dropna()
+    sharpe = float(rets.mean() / rets.std() * np.sqrt(24 * 365)) if len(rets) > 1 and rets.std() > 0 else 0.0
+    in_pos = 0.0
+    if n:
+        held = sum((t["exit_ts"] - t["entry_ts"]) for t in eng.trades)
+        span = (eq.index[-1] - eq.index[0]).total_seconds() * 1000 or 1
+        in_pos = held / span
+    exits = tr.exits.str.split("+").explode().value_counts().to_dict() if n else {}
+    return {
+        "期間": f"{eq.index[0]:%Y-%m-%d} 〜 {eq.index[-1]:%Y-%m-%d}" if len(eq) else "-",
+        "最終資産": round(float(eq.iloc[-1]) if len(eq) else cash),
+        "リターン": float(eq.iloc[-1] / cash - 1) if len(eq) else 0.0,
+        "最大DD": max_drawdown(eq),
+        "BTCガチホのリターン": float(price.iloc[-1] / price.iloc[0] - 1) if len(price) else 0.0,
+        "BTCガチホの最大DD": max_drawdown(price),
+        "トレード数": n,
+        "未約定シグナル": eng.unfilled_signals,
+        "勝率": float(len(wins) / n) if n else 0.0,
+        "平均損益率": float(tr.pnl_pct.mean()) if n else 0.0,
+        "PF": float(wins.pnl.sum() / gross_loss) if gross_loss > 0 else float("inf") if n else 0.0,
+        "シャープ": sharpe,
+        "保有時間比率": in_pos,
+        "平均保有時間h": float(tr.hours.mean()) if n else 0.0,
+        "決済理由": exits,
+    }
+
+
+def fmt_metrics(m: dict) -> str:
+    pct = {"リターン", "最大DD", "BTCガチホのリターン", "BTCガチホの最大DD", "勝率", "平均損益率", "保有時間比率"}
+    lines = []
+    for k, v in m.items():
+        if k in pct:
+            v = f"{v * 100:+.2f}%" if k != "勝率" and k != "保有時間比率" else f"{v * 100:.1f}%"
+        elif isinstance(v, float):
+            v = f"{v:.2f}"
+        elif k == "最終資産":
+            v = f"¥{v:,}"
+        lines.append(f"  {k:<14}: {v}")
+    return "\n".join(lines)
+
+
+def run_backtest(df: pd.DataFrame, p: Params, cash: float, start=None, end=None):
+    ind = compute_indicators(df, p)
+    eng, eq = simulate(ind, p, cash, start, end)
+    return eng, eq, metrics(eng, eq, ind.loc[start:end, "close"], cash)
+
+
+def run_periods(df: pd.DataFrame, p: Params, cash: float) -> list[tuple[str, dict]]:
+    ind = compute_indicators(df, p)
+    out = []
+    for name, s, e in CRASH_PERIODS:
+        s_ts, e_ts = pd.Timestamp(s, tz="UTC"), pd.Timestamp(e, tz="UTC")
+        # 期間の大半がデータに含まれる場合だけ評価
+        if ind.index[0] > s_ts + (e_ts - s_ts) / 2 or ind.index[-1] < e_ts - (e_ts - s_ts) / 2:
+            continue
+        eng, eq = simulate(ind, p, cash, s, e)
+        out.append((name, metrics(eng, eq, ind.loc[s:e, "close"], cash)))
+    return out
+
+
+DEFAULT_GRID = {
+    "entry_atr_k": [2.0, 2.5, 3.0],
+    "time_stop_h": [24, 48, 72],
+    "tp2_gain": [0.02, 0.03, 0.05],
+}
+
+
+def _score(m: dict, min_trades: int) -> float:
+    """学習期間の評価値: リターン / 最大DD（トレードが少なすぎる組み合わせは除外）。"""
+    if m["トレード数"] < min_trades:
+        return -np.inf
+    return m["リターン"] / max(-m["最大DD"], 0.02)
+
+
+def walk_forward(df: pd.DataFrame, base: Params, cash: float, grid: dict | None = None,
+                 train_days: int = 365, test_days: int = 90, min_trades: int = 5, verbose: bool = True):
+    """学習期間で最良のパラメータを選び、直後の検証期間（未知のデータ）で成績を測る、を繰り返す。
+    検証期間の成績だけをつなげたものが、過剰最適化の影響を受けにくい成績の目安になる。"""
+    grid = grid or DEFAULT_GRID
+    keys = list(grid)
+    combos = [dict(zip(keys, vals)) for vals in itertools.product(*grid.values())]
+    # entry_atr_k はシグナルに影響するので、組み合わせごとにインジケーターを計算してキャッシュ
+    ind_cache: dict = {}
+
+    def ind_for(p: Params):
+        key = (p.entry_atr_k, p.ema_len, p.atr_len)
+        if key not in ind_cache:
+            ind_cache[key] = compute_indicators(df, p)
+        return ind_cache[key]
+
+    start = df.index[0] + pd.Timedelta(days=60)  # インジケーターのウォームアップ
+    equity = cash
+    oos_curves, rows, all_trades = [], [], []
+    t0 = start
+    while t0 + pd.Timedelta(days=train_days + test_days) <= df.index[-1] + pd.Timedelta(hours=1):
+        tr_s, tr_e = t0, t0 + pd.Timedelta(days=train_days) - pd.Timedelta(hours=1)
+        te_s, te_e = tr_e + pd.Timedelta(hours=1), tr_e + pd.Timedelta(days=test_days)
+        best, best_score = None, -np.inf
+        for cmb in combos:
+            p = replace(base, **cmb)
+            ind = ind_for(p)
+            eng, eq = simulate(ind, p, cash, tr_s, tr_e)
+            sc = _score(metrics(eng, eq, ind.loc[tr_s:tr_e, "close"], cash), min_trades)
+            if sc > best_score:
+                best, best_score = cmb, sc
+        if best is None:
+            best = {k: getattr(base, k) for k in keys}  # 条件を満たす組み合わせがなければ既定値
+        p = replace(base, **best)
+        ind = ind_for(p)
+        eng, eq = simulate(ind, p, equity, te_s, te_e)
+        m = metrics(eng, eq, ind.loc[te_s:te_e, "close"], equity)
+        rows.append({"検証開始": f"{te_s:%Y-%m-%d}", **best, "リターン": m["リターン"], "最大DD": m["最大DD"],
+                     "トレード数": m["トレード数"], "BTC": m["BTCガチホのリターン"]})
+        if verbose:
+            r = rows[-1]
+            print(f"  {r['検証開始']}  {best}  ret={r['リターン']*100:+.2f}%  dd={r['最大DD']*100:.2f}%  "
+                  f"trades={r['トレード数']}  BTC={r['BTC']*100:+.1f}%", flush=True)
+        equity = eng.last_eq
+        oos_curves.append(eq)
+        all_trades.extend(eng.trades)
+        t0 += pd.Timedelta(days=test_days)
+    if not oos_curves:
+        raise ValueError(f"データが短すぎます（学習{train_days}日 + 検証{test_days}日 以上が必要）")
+    curve = pd.concat(oos_curves)
+    return pd.DataFrame(rows), curve, all_trades

@@ -46,6 +46,7 @@ Thumbs.db
 # 取引データ
 backtest_results/
 trading_data/
+data/
 *.db
 *.sqlite
 

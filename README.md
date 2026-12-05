@@ -57,6 +57,32 @@ python main.py test-multi
 2. **下ヒゲパターン** → 買いシグナル
    - 下落後の下ヒゲで反発を狙う
 
+## 📉 押し目買い戦略（1時間足・短期）
+
+暴落中の「売られすぎ → 戻り」を分割指値で拾う戦略です。ルールの詳細は [docs/dip_buy_strategy.md](docs/dip_buy_strategy.md) を参照してください。
+設定は `config/dip_buy.json`（取引所ごとの手数料は `profiles`）。APIキーは不要です。
+
+```bash
+# 1. 1時間足データの取得（公開API）
+python main.py fetch --exchange bitbank --symbol BTC/JPY --since 2018-01-01
+
+# 2. バックテスト（全期間 + 過去の暴落局面 + ウォークフォワード）
+python main.py backtest --data data/bitbank_BTCJPY_1h.csv --periods --walk-forward
+
+# パラメータを一時的に変えて比較
+python main.py backtest --data data/bitbank_BTCJPY_1h.csv --set entry_atr_k=3 time_stop_h=24
+
+# 3. ペーパートレード（仮想資金10万円、毎時実行。Ctrl+C で停止、再起動で続きから）
+python main.py paper --exchange bitbank --symbol BTC/JPY --cash 100000
+
+# 単体テスト（ネットワーク不要）
+python -m pytest tests/test_dip_buy.py -q
+```
+
+- 結果は `backtest_results/`（trades.csv, equity.csv, walk_forward.csv）、ペーパートレードの記録は `trading_data/` に保存されます
+- 動作確認だけなら `python main.py backtest --synthetic`（ランダム生成データ。成績に意味はありません）
+- 実際の発注機能は未実装です（ドキュメントの「本番運用までの TODO」参照）
+
 ## 🏗️ プロジェクト構造
 
 ```
@@ -67,10 +93,14 @@ python main.py test-multi
 │   ├── exchange/           # 取引所接続
 │   │   └── binance_websocket.py
 │   ├── strategy/           # 取引戦略
+│   │   └── dip_buy.py      # 押し目買い（インジケーター・売買エンジン）
+│   ├── backtest/           # バックテスト・ウォークフォワード・CLI
+│   ├── trading/            # ペーパートレードボット
 │   └── utils/              # ユーティリティ
+│       └── market_data.py  # 価格データ取得・読み込み
 ├── tests/                  # テストコード
 ├── docs/                   # ドキュメント
-├── config/                 # 設定ファイル
+├── config/                 # 設定ファイル（dip_buy.json）
 ├── logs/                   # ログファイル
 ├── main.py                 # メイン実行ファイル
 └── requirements.txt        # 依存関係

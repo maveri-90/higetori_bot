@@ -1,0 +1,152 @@
+"""押し目買い戦略の単体テスト（ネットワーク不要）。
+
+実行: python -m pytest tests/test_dip_buy.py -q
+"""
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src.backtest.runner import run_backtest, walk_forward  # noqa: E402
+from src.strategy.dip_buy import HOUR_MS, Engine, Params, compute_indicators  # noqa: E402
+from src.trading.paper_dip_bot import PaperDipBot  # noqa: E402
+from src.utils.market_data import synthetic  # noqa: E402
+
+T0 = 1_700_000_000_000 // HOUR_MS * HOUR_MS
+P = Params()
+
+
+def bar(e: Engine, i, o, h, l, c, ema=100.0, atr=2.0, signal=False, bear=False):
+    e.step(T0 + i * HOUR_MS, o, h, l, c, ema, atr, signal, bear)
+
+
+def start_ladder(p=P, cash=100_000.0, c=100.0, atr=2.0, bear=False):
+    e = Engine(p, cash)
+    bar(e, 0, c, c, c, c, ema=110.0, atr=atr, signal=True, bear=bear)
+    assert e.trade is not None and len(e.orders) == 3
+    return e
+
+
+def test_ladder_levels_and_stop():
+    e = start_ladder()
+    prices = [od["price"] for od in e.orders]
+    assert prices == pytest.approx([100 - 0.5 * 2, 100 - 1.5 * 2, 100 - 3 * 2])
+    assert e.stop == pytest.approx(94 - 1.5 * 2)
+
+
+def test_full_ladder_stop_loss_is_close_to_risk_budget():
+    e = start_ladder()
+    # 1本目で全段約定、2本目で損切り
+    bar(e, 1, 99.5, 99.5, 93.5, 94.0)
+    assert e.btc > 0 and not e.orders
+    bar(e, 2, 93.0, 93.0, 90.0, 90.5)
+    assert e.btc == 0 and len(e.trades) == 1
+    loss = 100_000 - e.cash
+    assert loss == pytest.approx(100_000 * P.risk_per_trade, rel=0.02)
+    assert e.trades[0]["exits"] == "stop"
+
+
+def test_fill_and_stop_in_same_bar_counts_as_stop():
+    e = start_ladder()
+    bar(e, 1, 99.5, 99.5, 90.0, 99.0)  # 足の中で全段約定 → 損切り水準にも到達
+    assert e.btc == 0 and e.trades[0]["exits"] == "stop"
+
+
+def test_take_profit_path():
+    e = start_ladder()
+    bar(e, 1, 99.5, 99.5, 98.5, 99.0, ema=105.0)       # 1段目だけ約定（約定した足では利確しない）
+    assert e.btc > 0 and len(e.orders) == 2
+    bar(e, 2, 99.0, 101.5, 98.8, 101.0, ema=104.0)     # EMA(105) にも 平均単価+3% にも届かない
+    assert not e.tp1_done
+    bar(e, 3, 103.0, 106.0, 102.5, 105.5, ema=104.0)   # 平均単価+3% (≈102) を超え、EMA(104) にも到達
+    assert e.btc == 0 and e.trades[0]["pnl"] > 0
+    assert e.trades[0]["exits"] == "tp1+tp2"
+    assert not e.orders  # 利確後の買い増し指値は取り消し
+
+
+def test_time_stop():
+    p = replace(P, time_stop_h=3)
+    e = start_ladder(p)
+    bar(e, 1, 99.5, 99.5, 98.9, 99.0)
+    for i in range(2, 5):
+        bar(e, i, 99.0, 99.2, 98.6, 99.0)
+    assert e.btc == 0 and e.trades[0]["exits"] == "time"
+
+
+def test_unfilled_ladder_expires():
+    e = start_ladder()
+    for i in range(1, P.order_expiry_h + 1):
+        bar(e, i, 100.0, 101.0, 99.5, 100.5)  # 1段目(99)に届かない
+    assert e.trade is None and not e.orders and e.unfilled_signals == 1
+
+
+def test_bear_market_halves_position():
+    # リスク上限が効かない程度に損切り幅を広くし、資金上限だけで比較する
+    p = replace(P, risk_per_trade=0.5)
+    full = sum(od["qty"] for od in start_ladder(p).orders)
+    half = sum(od["qty"] for od in start_ladder(p, bear=True).orders)
+    assert half == pytest.approx(full / 2, rel=0.01)
+
+
+def test_skip_when_below_min_qty():
+    e = Engine(P, 500.0)  # BTC=1000万円に対して資金500円 → 0.0001BTC に届かない
+    c = 10_000_000.0
+    bar(e, 0, c, c, c, c, ema=c * 1.1, atr=c * 0.02, signal=True)
+    assert e.trade is None and e.events[-1]["type"] == "SKIP"
+
+
+def test_daily_loss_halt_blocks_new_entries():
+    p = replace(P, daily_loss_halt=-0.01)
+    e = start_ladder(p)
+    bar(e, 1, 99.5, 99.5, 93.5, 94.0)
+    bar(e, 2, 93.0, 93.0, 90.0, 90.5)  # -1.5% の損失 → 当日停止
+    assert e.halt_day
+    bar(e, 3, 90.0, 90.0, 90.0, 90.0, ema=110.0, signal=True)
+    assert e.trade is None
+
+
+def test_indicators_have_no_lookahead():
+    df = synthetic(years=0.3, seed=1)
+    full = compute_indicators(df, P)
+    cut = compute_indicators(df.iloc[:1500], P)
+    cols = ["ema", "atr", "rsi", "sma_d", "signal"]
+    pd.testing.assert_frame_equal(full.iloc[:1500][cols], cut[cols])
+
+
+def test_backtest_and_walk_forward_run():
+    df = synthetic(years=1.2, seed=3)
+    eng, eq, m = run_backtest(df, P, 100_000)
+    assert len(eq) == len(df) and np.isfinite(eq).all()
+    assert m["トレード数"] == len(eng.trades)
+    grid = {"entry_atr_k": [2.0, 3.0], "time_stop_h": [48]}
+    table, curve, _ = walk_forward(df, P, 100_000, grid=grid, train_days=180, test_days=60, verbose=False)
+    assert len(table) >= 2 and curve.index.is_monotonic_increasing
+
+
+def test_paper_bot_resumes_from_saved_state(tmp_path, monkeypatch):
+    df = synthetic(years=0.5, seed=5)
+    daily = df["close"].resample("1D").last()
+    now = {"ms": int(df.index[3000].value // 10**6) + HOUR_MS}
+
+    def fake_fetch(self):
+        cut = df[df.index.as_unit("ms").asi8 + HOUR_MS <= now["ms"]]
+        return cut.iloc[-240:], daily
+
+    monkeypatch.setattr(PaperDipBot, "_fetch", fake_fetch)
+    bot = PaperDipBot(P, "bitbank", "BTC/JPY", 100_000, str(tmp_path))
+    bot.tick()
+    first = bot.last_ts
+    now["ms"] += 50 * HOUR_MS
+    bot.tick()
+    assert bot.last_ts == first + 50 * HOUR_MS
+
+    # 再起動しても同じ状態から再開できる
+    bot2 = PaperDipBot(P, "bitbank", "BTC/JPY", 100_000, str(tmp_path))
+    assert bot2.last_ts == bot.last_ts
+    assert bot2.engine.cash == pytest.approx(bot.engine.cash)
+    assert bot2.engine.btc == pytest.approx(bot.engine.btc)

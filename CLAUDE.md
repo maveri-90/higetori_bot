@@ -76,6 +76,33 @@
 - WebSocket接続テスト
 - ひげ分析ロジックテスト
 
+### 2026-12-05 - 押し目買い戦略（1時間足）の追加
+
+#### 背景
+BTC の急落局面向けに、ひげ検知（1分足）とは別の短期戦略として押し目買いを検討。
+取引所は未決定のため、ccxt で bitbank / GMOコイン / Binance を切り替えられる構成にした。
+
+#### 追加ファイル
+- `src/strategy/dip_buy.py`: `Params`（全パラメータ）、`compute_indicators`（EMA/ATR/RSI(2)/日足SMA/シグナル）、`Engine`（約定・損切り・利確・時間切れ・損失ストッパー）
+- `src/backtest/runner.py`: バックテスト、評価指標、暴落局面別の評価、ウォークフォワード検証
+- `src/backtest/cli.py`: `main.py fetch / backtest / paper` の実装
+- `src/trading/paper_dip_bot.py`: ペーパートレード（毎時、状態を JSON 保存して再開可能）
+- `src/utils/market_data.py`: ccxt でのデータ取得、CSV 読み込み、動作確認用の合成データ
+- `config/dip_buy.json`: 戦略パラメータと取引所別の手数料プロファイル
+- `tests/test_dip_buy.py`: 単体テスト12件（約定・損切り額・利確・期限切れ・先読みなし・状態の復元など）
+- `docs/dip_buy_strategy.md`: ルールと検証手順
+
+#### 技術的な判断
+- バックテストとペーパートレードで同じ `Engine` を使い、検証結果とボットの動作がずれないようにした
+- 約定判定は保守的（同じ足で約定と損切りに触れたら損切り、約定した足では利確しない）
+- 分割指値の基準を「EMA − ATR×k」から「シグナル足の終値 − ATR×k」に変更（シグナル時点で1段目を下回っているため）
+- `main.py` の WebSocket 系 import を遅延読み込みに変更（押し目買いのコマンドで websockets を不要にするため）
+- pandas 2 以降は DatetimeIndex の内部単位がナノ秒とは限らないため、ミリ秒変換は `as_unit("ms")` を使う
+
+#### 未対応
+- 実データでのバックテスト（開発環境から取引所APIに接続できなかったため、合成データでのみ動作確認）
+- 本番発注（docs の TODO 参照）
+
 ## 技術仕様
 
 ### 依存関係

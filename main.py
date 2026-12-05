@@ -6,6 +6,12 @@
   python main.py test              # WebSocketテスト
   python main.py test-multi        # 複数銘柄テスト
   python main.py run               # 本格運用（実装予定）
+
+押し目買い戦略（1時間足）:
+  python main.py fetch    ...      # 価格データ取得
+  python main.py backtest ...      # バックテスト
+  python main.py paper    ...      # ペーパートレード
+  各コマンドの詳細は --help を参照
 """
 import asyncio
 import sys
@@ -15,8 +21,6 @@ from pathlib import Path
 # プロジェクトルートをパスに追加
 project_root = Path(__file__).parent
 sys.path.insert(0, str(project_root))
-
-from src.exchange.binance_websocket import test_single_symbol, test_multiple_symbols
 
 
 def print_banner():
@@ -39,6 +43,12 @@ def print_usage():
     python main.py test-multi  # 複数銘柄テスト
     python main.py run         # 本格運用（未実装）
 
+    【押し目買い戦略（1時間足）】
+    python main.py fetch --exchange bitbank --symbol BTC/JPY --since 2018-01-01
+    python main.py backtest --data data/bitbank_BTCJPY_1h.csv --periods --walk-forward
+    python main.py backtest --synthetic          # 動作確認（合成データ）
+    python main.py paper --exchange bitbank --symbol BTC/JPY
+
     ⚠️  注意事項:
     - テストモードではAPIキーは不要です
     - 実運用前に必ず十分なテストを行ってください
@@ -58,6 +68,9 @@ async def main():
     command = sys.argv[1].lower()
 
     try:
+        # WebSocket 系の依存は、ひげ検知テストを使うときだけ読み込む
+        from src.exchange.binance_websocket import test_single_symbol, test_multiple_symbols
+
         if command == "test":
             print("🧪 単一銘柄テストモード開始")
             print("監視対象: BTCUSDT (1分足)")
@@ -90,6 +103,21 @@ async def main():
         print("詳細なログについては、ログファイルを確認してください")
 
 
+def run_dip_command(command: str) -> None:
+    """押し目買い戦略のコマンド（同期処理）を実行"""
+    from src.backtest.cli import COMMANDS
+
+    print_banner()
+    try:
+        COMMANDS[command](sys.argv[2:])
+    except KeyboardInterrupt:
+        print("\n\n✋ ユーザーによって停止されました")
+    sys.stdout.flush()
+
+
 if __name__ == "__main__":
-    # イベントループでメイン関数を実行
-    asyncio.run(main())
+    if len(sys.argv) >= 2 and sys.argv[1].lower() in ("fetch", "backtest", "paper"):
+        run_dip_command(sys.argv[1].lower())
+    else:
+        # イベントループでメイン関数を実行
+        asyncio.run(main())
