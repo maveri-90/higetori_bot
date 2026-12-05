@@ -14,6 +14,7 @@
   python main.py study    ...      # イベントスタディ（状況ごとの値動きの分析）
   python main.py short    ...      # 仮説H1: 短期ショートの検証
   python main.py trend    ...      # 案A: 日足トレンドフォロー + ストレステスト
+  python main.py paper-trend ...   # 案A のペーパートレード（毎日 JST 1:10 に判定）
   各コマンドの詳細は --help を参照
 """
 import asyncio
@@ -54,6 +55,8 @@ def print_usage():
     python main.py study --data data/bitbank_BTCJPY_1h.csv
     python main.py short --data data/bitbank_BTCJPY_1h.csv
     python main.py trend --data data/bitbank_BTCJPY_1h.csv
+    python main.py paper-trend                    # 案A のペーパートレード（常駐）
+    python main.py paper-trend --once             # 1回だけ実行（cron 用）
 
     ⚠️  注意事項:
     - テストモードではAPIキーは不要です
@@ -122,7 +125,7 @@ def run_dip_command(command: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 2 and sys.argv[1].lower() in ("fetch", "backtest", "paper", "study", "short", "trend"):
+    if len(sys.argv) >= 2 and sys.argv[1].lower() in ("fetch", "backtest", "paper", "study", "short", "trend", "paper-trend"):
         run_dip_command(sys.argv[1].lower())
     else:
         # イベントループでメイン関数を実行

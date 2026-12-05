@@ -218,4 +218,24 @@ def cmd_trend(argv):
         st.to_csv(os.path.join(RESULT_DIR, "trend_stress.csv"), index=False)
 
 
-COMMANDS = {"trend": cmd_trend, "short": cmd_short, "fetch": cmd_fetch, "backtest": cmd_backtest, "paper": cmd_paper, "study": cmd_study}
+def cmd_paper_trend(argv):
+    from src.trading.paper_trend_bot import DEFAULT_CANDIDATES, PaperTrendBot
+
+    ap = argparse.ArgumentParser(prog="main.py paper-trend")
+    ap.add_argument("--exchange", default="bitbank")
+    ap.add_argument("--symbol", default="BTC/JPY")
+    ap.add_argument("--cash", type=float, default=100_000, help="候補ごとの仮想資金")
+    ap.add_argument("--candidates", nargs="*", default=list(DEFAULT_CANDIDATES), choices=list(DEFAULT_CANDIDATES))
+    ap.add_argument("--state-dir", default="trading_data")
+    ap.add_argument("--halt-file", default=None, help="このファイルがあると全て売って停止（既定: <state-dir>/HALT）")
+    ap.add_argument("--once", action="store_true", help="1回だけ処理して終了（cron 等から毎日実行する場合）")
+    a = ap.parse_args(argv)
+    cands = {k: DEFAULT_CANDIDATES[k] for k in a.candidates}
+    print(f"📝 日足トレンドフォロー ペーパートレード: {a.exchange} {a.symbol}  候補 {', '.join(cands)}（実際の注文は出しません）")
+    for k, p in cands.items():
+        print(f"   {k}: {p.label}")
+    sys.stdout.flush()
+    PaperTrendBot(cands, a.exchange, a.symbol, a.cash, a.state_dir, a.halt_file).run(once=a.once)
+
+
+COMMANDS = {"paper-trend": cmd_paper_trend, "trend": cmd_trend, "short": cmd_short, "fetch": cmd_fetch, "backtest": cmd_backtest, "paper": cmd_paper, "study": cmd_study}

@@ -221,3 +221,50 @@ def test_trend_max_weight_caps_exposure():
     d = to_daily(synthetic(years=1, seed=4))
     w = target_weights(d, TrendParams(rule="sma", sma_n=20, max_weight=0.5))
     assert w.max() == pytest.approx(0.5) and w.min() >= 0
+
+
+def _trend_bot(tmp_path, df_h, now):
+    from src.trading.paper_trend_bot import DEFAULT_CANDIDATES, PaperTrendBot
+
+    def fetch(since):
+        x = df_h[(df_h.index.as_unit("ms").asi8 >= since) & (df_h.index.as_unit("ms").asi8 <= now["ms"])]
+        out = x.reset_index(drop=True)
+        out.insert(0, "timestamp", x.index.as_unit("ms").asi8)
+        return out
+
+    return PaperTrendBot(DEFAULT_CANDIDATES, "bitbank", "BTC/JPY", 100_000, str(tmp_path),
+                         now_fn=lambda: now["ms"], fetch_fn=fetch)
+
+
+def test_paper_trend_bot_matches_backtest_and_halts(tmp_path):
+    from src.strategy.trend_follow import simulate_trend, to_daily
+    from src.trading.paper_trend_bot import DEFAULT_CANDIDATES
+
+    df_h = synthetic(years=1.2, seed=8)
+    d = to_daily(df_h)
+    # JST の日付の 1:10 に実行する、を 60 日分くり返す
+    days = d.index[300:360]
+    now = {"ms": 0}
+    jst_ms = lambda day: int((pd.Timestamp(day) + pd.Timedelta(minutes=70) - pd.Timedelta(hours=9)).value // 10**6)
+    for i, day in enumerate(days):
+        now["ms"] = jst_ms(day)
+        bot = _trend_bot(tmp_path, df_h, now)  # 毎回作り直して、状態の保存・復元も確かめる
+        bot.tick()
+        bot.tick()  # 同じ日に2回動いても売買は1回だけ
+    # バックテストを同じ期間で実行した結果と一致する
+    for name, p in DEFAULT_CANDIDATES.items():
+        eq, _ = simulate_trend(d, p, 100_000, days[0], days[-1])
+        st = bot.state[name]
+        last_open = d.loc[days[-1], "open"]
+        bt_open_value = eq.iloc[-1] - st["btc"] * (d.loc[days[-1], "close"] - last_open)
+        assert st["money"] + st["btc"] * last_open == pytest.approx(bt_open_value, rel=1e-9)
+    daily = pd.read_csv(tmp_path / "trend_bitbank_BTCJPY_daily.csv")
+    assert len(daily) == 2 * len(days)
+
+    # 緊急停止ファイルがあると、全て売って以後は買わない
+    (tmp_path / "HALT").write_text("stop")
+    for day in d.index[360:365]:
+        now["ms"] = jst_ms(day)
+        bot = _trend_bot(tmp_path, df_h, now)
+        bot.tick()
+    assert all(bot.state[n]["btc"] == 0 for n in DEFAULT_CANDIDATES)

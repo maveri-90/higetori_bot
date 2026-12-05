@@ -87,6 +87,16 @@ python -m pytest tests/test_dip_buy.py -q
 - 検証の記録は [docs/research_log.md](docs/research_log.md) にまとめています
 - 実際の発注機能は未実装です（ドキュメントの「本番運用までの TODO」参照）
 
+## 📈 日足トレンドフォロー（案A）のペーパートレード
+
+検証（`docs/research_log.md` #4〜#6）で採用した戦略を、仮想資金で毎日運用します。手順は [docs/trend_paper_trading.md](docs/trend_paper_trading.md) を参照してください。
+
+```bash
+python main.py paper-trend          # 常駐（毎日 JST 1:10 に判定）
+python main.py paper-trend --once   # 1回だけ実行（cron 用）
+touch trading_data/HALT             # 緊急停止（全て売って以後は買わない）
+```
+
 ## 🏗️ プロジェクト構造
 
 ```

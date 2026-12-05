@@ -68,6 +68,30 @@ def target_weights(d: pd.DataFrame, p: TrendParams) -> pd.Series:
     return w * p.max_weight
 
 
+def rebalance(money: float, btc: float, open_px: float, tgt: float, p: TrendParams):
+    """始値 open_px で、保有比率を目標 tgt に合わせる（バックテストとペーパートレードで共通）。
+    戻り値: (現金, BTC数量, 売買記録 or None)"""
+    value_open = money + btc * open_px
+    cur_w = btc * open_px / value_open if value_open > 0 else 0.0
+    need = abs(tgt - cur_w) >= p.rebalance_band or (tgt == 0 and btc > 0) or (tgt > 0 and btc == 0 and tgt >= 0.05)
+    if not need or abs(tgt - cur_w) <= 1e-9:
+        return money, btc, None
+    delta_value = tgt * value_open - btc * open_px
+    if delta_value > 0:   # 買い
+        px = open_px * (1 + p.slippage)
+        qty = delta_value / (px * (1 + p.taker_fee))
+        money -= qty * px * (1 + p.taker_fee)
+        btc += qty
+    else:                 # 売り
+        px = open_px * (1 - p.slippage)
+        qty = min(btc, -delta_value / open_px)
+        money += qty * px * (1 - p.taker_fee)
+        btc -= qty
+        if btc < 1e-12:
+            btc = 0.0
+    return money, btc, {"side": "buy" if delta_value > 0 else "sell", "price": px, "qty": qty, "weight": tgt}
+
+
 def simulate_trend(d: pd.DataFrame, p: TrendParams, cash: float, start=None, end=None):
     """日足で売買をシミュレーションする。戻り値: (評価額の日次系列, 売買記録)。"""
     w_all = target_weights(d, p)
@@ -78,24 +102,9 @@ def simulate_trend(d: pd.DataFrame, p: TrendParams, cash: float, start=None, end
     eq = np.empty(len(sub))
     trades = []
     for i in range(len(sub)):
-        value_open = money + btc * o[i]
-        cur_w = btc * o[i] / value_open if value_open > 0 else 0.0
-        tgt = w_prev[i]
-        need = abs(tgt - cur_w) >= p.rebalance_band or (tgt == 0 and btc > 0) or (tgt > 0 and btc == 0 and tgt >= 0.05)
-        if need and abs(tgt - cur_w) > 1e-9:
-            delta_value = tgt * value_open - btc * o[i]
-            if delta_value > 0:   # 買い
-                px = o[i] * (1 + p.slippage)
-                qty = delta_value / (px * (1 + p.taker_fee))
-                money -= qty * px * (1 + p.taker_fee)
-                btc += qty
-            else:                 # 売り
-                px = o[i] * (1 - p.slippage)
-                qty = min(btc, -delta_value / o[i])
-                money += qty * px * (1 - p.taker_fee)
-                btc -= qty
-            trades.append({"date": sub.index[i], "side": "buy" if delta_value > 0 else "sell",
-                           "price": px, "qty": qty, "weight": tgt})
+        money, btc, tr = rebalance(money, btc, o[i], w_prev[i], p)
+        if tr:
+            trades.append({"date": sub.index[i], **tr})
         eq[i] = money + btc * c[i]
     return pd.Series(eq, index=sub.index, name="equity"), trades
 
