@@ -1,6 +1,7 @@
 """価格データの取得・読み込み・合成データ生成。"""
 from __future__ import annotations
 
+import os
 import time
 
 import numpy as np
@@ -14,10 +15,10 @@ def fetch_ohlcv_range(exchange_id: str, symbol: str, timeframe: str, since_ms: i
                       until_ms: int | None = None, verbose: bool = False,
                       max_retries: int = 5) -> pd.DataFrame:
     """ccxt で OHLCV をページングしながら取得する（公開APIのみ、APIキー不要）。"""
-    import ccxt  # 遅延 import: バックテストだけなら ccxt は不要
-
-    ex = getattr(ccxt, exchange_id)({"enableRateLimit": True})
+    ex = make_exchange(exchange_id)
     until_ms = until_ms or int(time.time() * 1000)
+    if exchange_id == "bitbank" and timeframe == "1d":
+        return _bitbank_daily(ex, symbol, since_ms, until_ms)
     step = TF_MS[timeframe]
     rows: list = []
     since = since_ms
@@ -48,6 +49,37 @@ def fetch_ohlcv_range(exchange_id: str, symbol: str, timeframe: str, since_ms: i
         since = batch[-1][0] + step
         if verbose:
             print(f"  {pd.Timestamp(batch[-1][0], unit='ms', tz='UTC'):%Y-%m-%d %H:%M}  累計 {len(rows)} 本", flush=True)
+    df = pd.DataFrame(rows, columns=["timestamp", "open", "high", "low", "close", "volume"])
+    return df.drop_duplicates("timestamp").sort_values("timestamp").reset_index(drop=True)
+
+
+def make_exchange(exchange_id: str):
+    """ccxt の取引所オブジェクトを作る。
+    ccxt は環境変数のプロキシ設定を読まないので、HTTPS_PROXY / 証明書バンドルがあれば明示的に渡す。"""
+    import ccxt  # 遅延 import: バックテストだけなら ccxt は不要
+
+    ex = getattr(ccxt, exchange_id)({"enableRateLimit": True})
+    proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    if proxy:
+        ex.httpsProxy = proxy
+    ca = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("SSL_CERT_FILE")
+    if ca:
+        ex.verify = ca
+    return ex
+
+
+def _bitbank_daily(ex, symbol: str, since_ms: int, until_ms: int) -> pd.DataFrame:
+    """bitbank の日足は「年」単位の API（/candlestick/1day/YYYY）。
+    ccxt は日付（YYYYMMDD）で呼んでしまいエラーになるため、直接呼び出す。"""
+    pair = symbol.replace("/", "_").lower()
+    rows = []
+    y0 = pd.Timestamp(since_ms, unit="ms", tz="UTC").year
+    y1 = pd.Timestamp(until_ms, unit="ms", tz="UTC").year
+    for y in range(y0, y1 + 1):
+        res = ex.publicGetPairCandlestickCandletypeYyyymmdd({"pair": pair, "candletype": "1day", "yyyymmdd": str(y)})
+        for o, h, l, c, v, ts in res["data"]["candlestick"][0]["ohlcv"]:
+            if since_ms <= ts <= until_ms:
+                rows.append([int(ts), float(o), float(h), float(l), float(c), float(v)])
     df = pd.DataFrame(rows, columns=["timestamp", "open", "high", "low", "close", "volume"])
     return df.drop_duplicates("timestamp").sort_values("timestamp").reset_index(drop=True)
 
