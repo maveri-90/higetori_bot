@@ -74,3 +74,45 @@ def headline(sig: dict, open_px: float, cash: float) -> str:
     if k == "skip":
         return f"やること: 買い見送り — {sig['until']} JST まで買わない（その後、合図が続いていれば改めて「買う」を送る）"
     return "やること: なし"
+
+
+# ---------------------------------------------------------------- 深い指値のひげ取り（研究ログ #8）
+WICK_DEPTH = 0.15      # 前日終値から -15%
+WICK_MOVE = 0.03       # 置いている指値と、新しく計算した値が 3% 以上ずれたら置き直す
+WICK_THROUGH = 0.002   # 指値を 0.2% 以上下回ったら約定とみなす（ペーパー）
+WICK_SIZE = 0.10       # 1回の金額 = 資金の 10%
+WICK_EXIT_COST = 0.0012 + 0.002
+
+
+def decide_wick(level: float | None, prev_close: float, onchain_active: str, halted: bool) -> dict:
+    """置いておく買い指値の指示。place = 置く・置き直す / cancel = 取り消す / none = そのまま。"""
+    if halted or onchain_active == "stop":
+        if level:
+            why = "緊急停止ファイル（HALT）があるため" if halted else "監視の合図「保有0%へ」が出ているため"
+            return {"kind": "cancel", "reason": why}
+        return {"kind": "none", "reason": "指値なし（停止中）"}
+    new = prev_close * (1 - WICK_DEPTH)
+    if not level:
+        return {"kind": "place", "level": new, "reason": "指値を新しく置く（前日終値の -15%）"}
+    if abs(new / level - 1) > WICK_MOVE:
+        return {"kind": "place", "level": new,
+                "reason": f"前日終値が動き、今の指値 ¥{level:,.0f} から {new / level - 1:+.1%} ずれたため置き直す"}
+    return {"kind": "none", "level": level, "reason": "今の指値のまま"}
+
+
+def wick_fill(bars, level: float):
+    """1日分の1時間足（時刻順）で、指値 level が約定したか。約定なら (約定価格, 時刻)、なければ None。"""
+    hit = bars[bars["low"] <= level * (1 - WICK_THROUGH)]
+    if hit.empty:
+        return None
+    return min(level, float(hit["open"].iloc[0])), hit.index[0]
+
+
+def wick_headline(sig: dict, cash: float) -> str:
+    if sig["kind"] == "place":
+        amt = cash * WICK_SIZE
+        return (f"指値: 買い指値を置く — ¥{sig['level']:,.0f} で 約 {amt / sig['level']:.4f} BTC（¥{amt:,.0f}分）。"
+                f"前に置いた指値があれば取り消してから。約定したら、その日の23時台に成行で全部売る")
+    if sig["kind"] == "cancel":
+        return "指値: 置いている買い指値を取り消す"
+    return "指値: そのまま"

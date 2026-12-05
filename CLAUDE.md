@@ -113,6 +113,7 @@ BTC の急落局面向けに、ひげ検知（1分足）とは別の短期戦略
 - `src/trading/paper_trend_bot.py` と `main.py paper-trend` を追加: 最終確認に合格した2候補（保有上限30%）を並行してペーパートレード。売買計算はバックテストと共通の `rebalance()`、緊急停止は `trading_data/HALT`
 - `src/strategy/trend_follow.py` と `main.py trend` を追加: 案A（日足トレンドフォロー）を10通りで検証し、過去にない暴落を人工的に入れるストレステストも実施（#4）
 - `src/trading/manual_signal.py` を追加: 普段は取引しない人向けの手動売買の指示（買う／買い見送り／売る）。候補1（高値55日/安値20日）の合図に onchain-watch の `state/action.json`（期限内の caution / stop）を重ね、ペーパートレードの実行時に `trading_data/manual_signal.json` と `MANUAL=` 行を出す。同じ指示どおりの仮想売買も `manual` として記録
+- 深い指値のひげ取り（研究ログ #8 で合格）: 前日終値 -15% に資金10%の買い指値、約定したらその日の終値で売る。`manual_signal.decide_wick` で「置く／置き直す（3%以上ずれたら）／取り消す（監視の stop・HALT）」を決め、ペーパートレードで `WICK=` 行と `trading_data/wick_trades.csv` を出す
 
 ## 技術仕様
 

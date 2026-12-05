@@ -21,7 +21,8 @@ from typing import Callable
 import pandas as pd
 
 from src.strategy.trend_follow import TrendParams, rebalance, target_weights, to_daily
-from src.trading.manual_signal import decide_manual, headline, load_onchain_action
+from src.trading.manual_signal import (WICK_EXIT_COST, WICK_SIZE, decide_manual, decide_wick, headline,
+                                       load_onchain_action, wick_fill, wick_headline)
 from src.utils.market_data import fetch_ohlcv_range, index_ms, load_csv, to_frame
 
 HOUR_MS = 3_600_000
@@ -72,6 +73,7 @@ class PaperTrendBot:
         if self.manual_candidate:
             self.state.setdefault("manual", {"money": self.cash, "btc": 0.0, "in_pos": False, "last_date": None,
                                              "started": None, "skip_until": ""})
+            self.state.setdefault("wick", {"level": None, "equity": self.cash, "fills": 0, "last_date": None})
 
     # ---- データ
     def _hourly(self) -> pd.DataFrame:
@@ -94,7 +96,7 @@ class PaperTrendBot:
     def tick(self) -> None:
         now = self.now_fn()
         today = _jst_now(now).date()
-        keys = list(self.candidates) + (["manual"] if self.manual_candidate else [])
+        keys = list(self.candidates) + (["manual", "wick"] if self.manual_candidate else [])
         if all(self.state[n]["last_date"] == str(today) for n in keys):
             print(f"[{_jst_now(now):%Y-%m-%d %H:%M}] 本日分は処理済み")
             sys.stdout.flush()
@@ -144,6 +146,8 @@ class PaperTrendBot:
                          [str(today), name, round(open_px), round(tgt, 4), round(w, 4), round(eq), halted])
         if self.manual_candidate and self.state["manual"]["last_date"] != str(today):
             self._manual(done, open_px, halted, today, _jst_now(now))
+        if self.manual_candidate and self.state["wick"]["last_date"] != str(today):
+            self._wick(h, done, halted, today, _jst_now(now))
         self._save()
         sys.stdout.flush()
 
@@ -190,6 +194,42 @@ class PaperTrendBot:
             json.dump({"date": str(today), "kind": sig["kind"], "headline": head, "reason": sig["reason"],
                        "guide": guide, "onchain": onchain, "trend_weight": round(trend_w, 4), "in_pos": st["in_pos"],
                        "equity": round(eq)}, f, ensure_ascii=False, indent=1)
+
+    def _wick(self, h, done, halted, today, now_jst) -> None:
+        """深い指値（研究ログ #8）: 前日に置いていた指値が約定したかを確かめ、今日の指値を決める。"""
+        st = self.state["wick"]
+        yesterday = done.index[-1]
+        prev_close = float(done["close"].iloc[-1])
+        filled = None
+        if st["level"]:
+            hj = h.copy()
+            hj.index = hj.index.tz_convert("Asia/Tokyo").tz_localize(None)
+            filled = wick_fill(hj[hj.index.floor("D") == yesterday], st["level"])
+        if filled:
+            px, at = filled
+            ret = prev_close * (1 - WICK_EXIT_COST) / px - 1
+            st["equity"] *= 1 + WICK_SIZE * ret
+            st["fills"] += 1
+            st["level"] = None  # 約定した指値は使い終わり
+            self._append(os.path.join(self.state_dir, "wick_trades.csv"), ["date", "fill_time", "fill", "exit", "ret"],
+                         [str(yesterday.date()), f"{at:%H:%M}", round(px), round(prev_close), round(ret, 4)])
+        onchain = load_onchain_action(self.onchain_action, now_jst)
+        sig = decide_wick(st["level"], prev_close, onchain["active"], halted)
+        if sig["kind"] == "place":
+            st["level"] = sig["level"]
+        elif sig["kind"] == "cancel":
+            st["level"] = None
+        st["last_date"] = str(today)
+        kind = "filled" if filled else sig["kind"]
+        print()
+        if filled:
+            print(f"指値: 昨日 {filled[1]:%H:%M} ごろ ¥{filled[0]:,.0f} で約定したはず — まだ売っていなければ今すぐ成行で売る"
+                  f"（ルールでは昨日の終値 ¥{prev_close:,.0f} で売却、{ret:+.2%}）")
+        print(wick_headline(sig, self.cash))
+        print(f"  理由: {sig['reason']}")
+        print(f"  ひげ取りの仮想成績: 評価額 ¥{st['equity']:,.0f}（約定 {st['fills']}回）、"
+              f"今の指値 {'¥' + format(st['level'], ',.0f') if st['level'] else 'なし'}")
+        print(f"WICK={kind}")
 
     @staticmethod
     def _append(path, header, row):

@@ -57,3 +57,24 @@ def test_load_onchain_action(tmp_path):
     p.write_text("{", encoding="utf-8")
     assert load_onchain_action(str(p), NOW)["active"] == "unknown"
     assert load_onchain_action(None, NOW)["active"] == "none"
+
+
+def test_decide_wick_place_move_cancel():
+    from src.trading.manual_signal import decide_wick, wick_headline
+    s = decide_wick(None, 10_000_000, "none", False)
+    assert s["kind"] == "place" and s["level"] == 8_500_000
+    assert "¥8,500,000" in wick_headline(s, 100_000) and "0.0012 BTC" in wick_headline(s, 100_000)
+    assert decide_wick(8_500_000, 10_200_000, "none", False)["kind"] == "none"     # 2% のずれはそのまま
+    assert decide_wick(8_500_000, 10_400_000, "none", False)["kind"] == "place"    # 4% ずれたら置き直す
+    assert decide_wick(8_500_000, 10_000_000, "stop", False)["kind"] == "cancel"
+    assert decide_wick(8_500_000, 10_000_000, "caution", False)["kind"] == "none"
+    assert decide_wick(None, 10_000_000, "stop", False)["kind"] == "none"
+
+
+def test_wick_fill():
+    import pandas as pd
+    from src.trading.manual_signal import wick_fill
+    idx = pd.date_range("2026-12-01", periods=4, freq="h")
+    bars = pd.DataFrame({"open": [100, 95, 84, 90], "low": [94, 84.9, 80, 88]}, index=idx)
+    assert wick_fill(bars, 85) == (84, idx[2])  # 84.9 は 0.2% 未満の割り込みなので約定しない。次の足は始値 84 で約定
+    assert wick_fill(bars, 70) is None
