@@ -21,6 +21,7 @@ from typing import Callable
 import pandas as pd
 
 from src.strategy.trend_follow import TrendParams, rebalance, target_weights, to_daily
+from src.trading.manual_signal import decide_manual, headline, load_onchain_action
 from src.utils.market_data import fetch_ohlcv_range, index_ms, load_csv, to_frame
 
 HOUR_MS = 3_600_000
@@ -42,7 +43,8 @@ class PaperTrendBot:
     def __init__(self, candidates: dict[str, TrendParams], exchange: str, symbol: str, cash: float,
                  state_dir: str, halt_file: str | None = None,
                  now_fn: Callable[[], int] | None = None,
-                 fetch_fn: Callable[[int], pd.DataFrame] | None = None):
+                 fetch_fn: Callable[[int], pd.DataFrame] | None = None,
+                 manual_candidate: str | None = "donchian55_20", onchain_action: str | None = None):
         self.candidates = candidates
         self.exchange, self.symbol, self.cash = exchange, symbol, float(cash)
         self.state_dir = state_dir
@@ -56,12 +58,20 @@ class PaperTrendBot:
         self.now_fn = now_fn or (lambda: int(time.time() * 1000))
         self.fetch_fn = fetch_fn or (lambda since: fetch_ohlcv_range(exchange, symbol, "1h", since))
         self._stop = False
+        # 手動売買の指示（メール用）。候補1の合図 + onchain-watch の合図で「買う／買い見送り／売る」を決める
+        self.manual_candidate = manual_candidate if manual_candidate in candidates else None
+        self.onchain_action = onchain_action
+        self.manual_path = os.path.join(state_dir, "manual_signal.json")
+        self.manual_log = os.path.join(state_dir, "manual_trades.csv")
         self.state: dict = {}
         if os.path.exists(self.state_path):
             with open(self.state_path, encoding="utf-8") as f:
                 self.state = json.load(f)
         for name in candidates:
             self.state.setdefault(name, {"money": self.cash, "btc": 0.0, "last_date": None, "started": None})
+        if self.manual_candidate:
+            self.state.setdefault("manual", {"money": self.cash, "btc": 0.0, "in_pos": False, "last_date": None,
+                                             "started": None, "skip_until": ""})
 
     # ---- データ
     def _hourly(self) -> pd.DataFrame:
@@ -84,7 +94,8 @@ class PaperTrendBot:
     def tick(self) -> None:
         now = self.now_fn()
         today = _jst_now(now).date()
-        if all(self.state[n]["last_date"] == str(today) for n in self.candidates):
+        keys = list(self.candidates) + (["manual"] if self.manual_candidate else [])
+        if all(self.state[n]["last_date"] == str(today) for n in keys):
             print(f"[{_jst_now(now):%Y-%m-%d %H:%M}] 本日分は処理済み")
             sys.stdout.flush()
             return
@@ -131,8 +142,54 @@ class PaperTrendBot:
             print(f"  {name:<14} 目標 {tgt:.0%} / 保有 {w:.0%}  評価額 ¥{eq:,.0f}（開始 {st['started']} から {eq / self.cash - 1:+.2%}）")
             self._append(self.daily_log, ["date", "candidate", "open", "target", "weight", "equity", "halted"],
                          [str(today), name, round(open_px), round(tgt, 4), round(w, 4), round(eq), halted])
+        if self.manual_candidate and self.state["manual"]["last_date"] != str(today):
+            self._manual(done, open_px, halted, today, _jst_now(now))
         self._save()
         sys.stdout.flush()
+
+    def _manual(self, done, open_px, halted, today, now_jst) -> None:
+        """手動売買の指示を決め、同じ指示どおりに仮想資金でも売買して記録する。"""
+        st = self.state["manual"]
+        w = target_weights(done, self.candidates[self.manual_candidate])
+        trend_w = float(w.iloc[-1])
+        prev_w = float(w.iloc[-2]) if len(w) > 1 else None
+        onchain = load_onchain_action(self.onchain_action, now_jst)
+        eq = st["money"] + st["btc"] * open_px
+        sig = decide_manual(st["in_pos"], trend_w, prev_w, onchain, halted, eq, st.get("skip_until", ""))
+        p = self.candidates[self.manual_candidate]
+        if sig["kind"] in ("buy", "sell"):
+            tgt = sig.get("weight", 0.0)
+            money, btc, tr = rebalance(st["money"], st["btc"], open_px, tgt, p)
+            st.update({"money": money, "btc": btc, "in_pos": sig["kind"] == "buy"})
+            if tr:
+                self._append(self.manual_log, ["date", "side", "price", "qty", "reason"],
+                             [str(today), tr["side"], round(tr["price"]), tr["qty"], sig["reason"]])
+        if sig["kind"] == "skip":
+            st["skip_until"] = sig["until"]
+        st["last_date"] = str(today)
+        st["started"] = st["started"] or str(today)
+        eq = st["money"] + st["btc"] * open_px
+        head = headline(sig, open_px, self.cash)
+        print()
+        print(head)
+        print(f"  理由: {sig['reason']}")
+        cp = self.candidates[self.manual_candidate]
+        last_close = float(done["close"].iloc[-1])
+        if st["in_pos"]:
+            lvl = float(done["low"].iloc[-cp.exit_n:].min())
+            guide = f"売りの目安: 日足の終値（JST 0時区切り）が ¥{lvl:,.0f} を割ったら（前日終値から {lvl / last_close - 1:+.1%}）"
+        else:
+            lvl = float(done["high"].iloc[-cp.entry_n:].max())
+            guide = f"買いの目安: 日足の終値（JST 0時区切り）が ¥{lvl:,.0f} を超えたら（前日終値から {lvl / last_close - 1:+.1%}）"
+        print(f"  {guide}")
+        print(f"  監視の合図: {onchain['active']}" + (f"（{onchain['until_jst']} JST まで）" if onchain["until_jst"] else ""))
+        print(f"  手動ルールの仮想成績: 評価額 ¥{eq:,.0f}（{eq / self.cash - 1:+.2%}）、"
+              f"{'保有中' if st['in_pos'] else '保有なし'}")
+        print(f"MANUAL={sig['kind']}")
+        with open(self.manual_path, "w", encoding="utf-8") as f:
+            json.dump({"date": str(today), "kind": sig["kind"], "headline": head, "reason": sig["reason"],
+                       "guide": guide, "onchain": onchain, "trend_weight": round(trend_w, 4), "in_pos": st["in_pos"],
+                       "equity": round(eq)}, f, ensure_ascii=False, indent=1)
 
     @staticmethod
     def _append(path, header, row):

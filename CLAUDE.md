@@ -112,6 +112,7 @@ BTC の急落局面向けに、ひげ検知（1分足）とは別の短期戦略
 - `src/strategy/momentum_short.py` と `main.py short` を追加: 仮説H1（EMA乖離後の短期ショート）を16通りで検証 → 棄却（`docs/research_log.md` #3）
 - `src/trading/paper_trend_bot.py` と `main.py paper-trend` を追加: 最終確認に合格した2候補（保有上限30%）を並行してペーパートレード。売買計算はバックテストと共通の `rebalance()`、緊急停止は `trading_data/HALT`
 - `src/strategy/trend_follow.py` と `main.py trend` を追加: 案A（日足トレンドフォロー）を10通りで検証し、過去にない暴落を人工的に入れるストレステストも実施（#4）
+- `src/trading/manual_signal.py` を追加: 普段は取引しない人向けの手動売買の指示（買う／買い見送り／売る）。候補1（高値55日/安値20日）の合図に onchain-watch の `state/action.json`（期限内の caution / stop）を重ね、ペーパートレードの実行時に `trading_data/manual_signal.json` と `MANUAL=` 行を出す。同じ指示どおりの仮想売買も `manual` として記録
 
 ## 技術仕様
 

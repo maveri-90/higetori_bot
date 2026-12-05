@@ -2,6 +2,7 @@
 
 実行: python -m pytest tests/test_dip_buy.py -q
 """
+import json
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -268,3 +269,28 @@ def test_paper_trend_bot_matches_backtest_and_halts(tmp_path):
         bot = _trend_bot(tmp_path, df_h, now)
         bot.tick()
     assert all(bot.state[n]["btc"] == 0 for n in DEFAULT_CANDIDATES)
+
+
+def test_paper_trend_bot_manual_signal_follows_candidate1(tmp_path):
+    """手動ルール: 監視の合図がなければ、候補1と同じ日に買い・売りし、保有中は量を調整しない。"""
+    from src.strategy.trend_follow import target_weights, to_daily
+    from src.trading.paper_trend_bot import DEFAULT_CANDIDATES
+
+    df_h = synthetic(years=1.5, seed=8)
+    d = to_daily(df_h)
+    days = d.index[200:400]
+    now = {"ms": 0}
+    jst_ms = lambda day: int((pd.Timestamp(day) + pd.Timedelta(minutes=70) - pd.Timedelta(hours=9)).value // 10**6)
+    kinds = []
+    for day in days:
+        now["ms"] = jst_ms(day)
+        bot = _trend_bot(tmp_path, df_h, now)
+        bot.tick()
+        bot.tick()
+        kinds.append(json.loads((tmp_path / "manual_signal.json").read_text(encoding="utf-8"))["kind"])
+    w = target_weights(d, DEFAULT_CANDIDATES["donchian55_20"]).shift(1).loc[days]  # その日の始値で使う比率
+    on = (w > 0).astype(int)
+    expect_buy = int(((on.diff() == 1) | ((on == 1) & (on.index == days[0]))).sum())
+    assert kinds.count("buy") == expect_buy and kinds.count("buy") > 0
+    assert kinds.count("sell") in (expect_buy, expect_buy - 1)
+    assert set(kinds) <= {"buy", "sell", "none"}

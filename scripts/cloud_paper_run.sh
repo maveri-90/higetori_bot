@@ -32,15 +32,23 @@ else
   printf '# ペーパートレードの記録\n\nscripts/cloud_paper_run.sh が毎日更新します。手で編集しないでください。\n' > "$WT/README.md"
 fi
 
-# --- ペーパートレードを実行
-python3 main.py paper-trend --once --state-dir "$WT/trading_data" 2>&1 | grep -v "^ *[╔║╚]" | sed '/^\s*$/d'
+# --- onchain-watch の「やること」（公開リポジトリの記録用ブランチ）を取得する。失敗しても売買の合図は出す
+ONCHAIN="$WT/onchain_action.json.tmp"
+rm -f "$ONCHAIN"
+if git fetch -q --depth=1 "${ONCHAIN_REPO:-https://github.com/maveri-90/onchain-watch}" watch-state 2>/dev/null; then
+  git show FETCH_HEAD:state/action.json > "$ONCHAIN" 2>/dev/null || rm -f "$ONCHAIN"
+fi
+[ -f "$ONCHAIN" ] || echo "⚠️ onchain-watch の監視の状態を取得できませんでした（売買の合図だけで判定します）"
+
+# --- ペーパートレードを実行（手動売買の指示「やること」も出す）
+python3 main.py paper-trend --once --state-dir "$WT/trading_data" --onchain-action "$ONCHAIN" 2>&1 | grep -v "^ *[╔║╚]" | sed '/^\s*$/d'
 
 # --- 本日分が処理されたか確認
 STATUS="$(python3 - "$WT/trading_data/trend_bitbank_BTCJPY.json" "$TODAY" <<'EOF'
 import json, sys
 try:
     st = json.load(open(sys.argv[1], encoding="utf-8"))
-    ok = all(v.get("last_date") == sys.argv[2] for v in st.values())
+    ok = all(v.get("last_date") == sys.argv[2] for v in st.values() if isinstance(v, dict))
 except Exception:
     ok = False
 print("ok" if ok else "ng")

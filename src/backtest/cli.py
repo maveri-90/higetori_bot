@@ -229,13 +229,19 @@ def cmd_paper_trend(argv):
     ap.add_argument("--state-dir", default="trading_data")
     ap.add_argument("--halt-file", default=None, help="このファイルがあると全て売って停止（既定: <state-dir>/HALT）")
     ap.add_argument("--once", action="store_true", help="1回だけ処理して終了（cron 等から毎日実行する場合）")
+    ap.add_argument("--manual", default="donchian55_20",
+                    help="手動売買の指示（買う／買い見送り／売る）に使う候補（'none' で出さない）")
+    ap.add_argument("--onchain-action", default=None,
+                    help="onchain-watch の state/action.json（期限内の合図があれば買いを見送る）")
     a = ap.parse_args(argv)
     cands = {k: DEFAULT_CANDIDATES[k] for k in a.candidates}
     print(f"📝 日足トレンドフォロー ペーパートレード: {a.exchange} {a.symbol}  候補 {', '.join(cands)}（実際の注文は出しません）")
     for k, p in cands.items():
         print(f"   {k}: {p.label}")
     sys.stdout.flush()
-    PaperTrendBot(cands, a.exchange, a.symbol, a.cash, a.state_dir, a.halt_file).run(once=a.once)
+    PaperTrendBot(cands, a.exchange, a.symbol, a.cash, a.state_dir, a.halt_file,
+                  manual_candidate=None if a.manual == "none" else a.manual,
+                  onchain_action=a.onchain_action).run(once=a.once)
 
 
 COMMANDS = {"paper-trend": cmd_paper_trend, "trend": cmd_trend, "short": cmd_short, "fetch": cmd_fetch, "backtest": cmd_backtest, "paper": cmd_paper, "study": cmd_study}
