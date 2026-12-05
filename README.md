@@ -75,12 +75,16 @@ python main.py backtest --data data/bitbank_BTCJPY_1h.csv --set entry_atr_k=3 ti
 # 3. ペーパートレード（仮想資金10万円、毎時実行。Ctrl+C で停止、再起動で続きから）
 python main.py paper --exchange bitbank --symbol BTC/JPY --cash 100000
 
+# 4. イベントスタディ（状況ごとの値動きを分析。2025年以降は最終確認用に封印）
+python main.py study --data data/bitbank_BTCJPY_1h.csv
+
 # 単体テスト（ネットワーク不要）
 python -m pytest tests/test_dip_buy.py -q
 ```
 
 - 結果は `backtest_results/`（trades.csv, equity.csv, walk_forward.csv）、ペーパートレードの記録は `trading_data/` に保存されます
 - 動作確認だけなら `python main.py backtest --synthetic`（ランダム生成データ。成績に意味はありません）
+- 検証の記録は [docs/research_log.md](docs/research_log.md) にまとめています
 - 実際の発注機能は未実装です（ドキュメントの「本番運用までの TODO」参照）
 
 ## 🏗️ プロジェクト構造

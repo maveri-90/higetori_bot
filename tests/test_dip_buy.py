@@ -150,3 +150,19 @@ def test_paper_bot_resumes_from_saved_state(tmp_path, monkeypatch):
     assert bot2.last_ts == bot.last_ts
     assert bot2.engine.cash == pytest.approx(bot.engine.cash)
     assert bot2.engine.btc == pytest.approx(bot.engine.btc)
+
+
+def test_event_study_respects_holdout_and_cooldown():
+    from src.research.event_study import StudyConfig, drop_events, prepare, run_study
+
+    df = synthetic(years=1.5, seed=11)
+    holdout = "2023-03-01"
+    res = run_study(df, holdout_from=holdout)
+    assert set(res) >= {"A_急落の深さ", "B_EMAからの乖離", "C_下げ止まり確認", "_meta"}
+    assert res["_meta"].iloc[0]["分析期間"].split(" 〜 ")[1] < holdout
+    d = prepare(df)
+    ev = drop_events(d, 0.03, StudyConfig(cooldown_h=72))
+    assert all(b - a >= 72 for a, b in zip(ev, ev[1:]))
+    # 将来リターンは「その足の終値で買って h 時間後の終値で売った」値
+    i = 1000
+    assert d["fwd24"].iat[i] == pytest.approx(d["close"].iat[i + 24] / d["close"].iat[i] - 1)

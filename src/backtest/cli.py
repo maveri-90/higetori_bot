@@ -131,4 +131,28 @@ def cmd_paper(argv):
     PaperDipBot(p, a.exchange, a.symbol, a.cash, a.state_dir).run(once=a.once)
 
 
-COMMANDS = {"fetch": cmd_fetch, "backtest": cmd_backtest, "paper": cmd_paper}
+def cmd_study(argv):
+    from src.research.event_study import format_table, run_study
+    from src.utils.market_data import load_csv
+
+    ap = argparse.ArgumentParser(prog="main.py study")
+    ap.add_argument("--data", required=True, help="1時間足 CSV")
+    ap.add_argument("--holdout-from", default="2025-01-01",
+                    help="この日以降は最終確認用に封印して使わない（'none' で封印なし）")
+    a = ap.parse_args(argv)
+    holdout = None if a.holdout_from.lower() == "none" else a.holdout_from
+    res = run_study(load_csv(a.data), holdout_from=holdout)
+    meta = res.pop("_meta").iloc[0]
+    print(f"📊 イベントスタディ  分析期間 {meta['分析期間']}（{meta['本数']}本）  封印: {meta['封印開始']} 以降")
+    print("   超過 = その状況で買った場合の平均リターン − 普段（全ての時間足）の平均リターン")
+    print("   t = 超過リターンの t 値（|t| < 2 は偶然と区別しにくい）  逆行 = 買ってから72時間以内の最大下落")
+    out_dir = os.path.join(RESULT_DIR, "event_study")
+    os.makedirs(out_dir, exist_ok=True)
+    for name, t in res.items():
+        print(f"\n=== {name} ===")
+        print(format_table(t))
+        t.to_csv(os.path.join(out_dir, f"{name}.csv"), index=False)
+    print(f"\n💾 結果を {out_dir}/ に保存しました")
+
+
+COMMANDS = {"fetch": cmd_fetch, "backtest": cmd_backtest, "paper": cmd_paper, "study": cmd_study}
