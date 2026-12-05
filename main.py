@@ -12,6 +12,7 @@
   python main.py backtest ...      # バックテスト
   python main.py paper    ...      # ペーパートレード
   python main.py study    ...      # イベントスタディ（状況ごとの値動きの分析）
+  python main.py short    ...      # 仮説H1: 短期ショートの検証
   各コマンドの詳細は --help を参照
 """
 import asyncio
@@ -50,6 +51,7 @@ def print_usage():
     python main.py backtest --synthetic          # 動作確認（合成データ）
     python main.py paper --exchange bitbank --symbol BTC/JPY
     python main.py study --data data/bitbank_BTCJPY_1h.csv
+    python main.py short --data data/bitbank_BTCJPY_1h.csv
 
     ⚠️  注意事項:
     - テストモードではAPIキーは不要です
@@ -118,7 +120,7 @@ def run_dip_command(command: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 2 and sys.argv[1].lower() in ("fetch", "backtest", "paper", "study"):
+    if len(sys.argv) >= 2 and sys.argv[1].lower() in ("fetch", "backtest", "paper", "study", "short"):
         run_dip_command(sys.argv[1].lower())
     else:
         # イベントループでメイン関数を実行

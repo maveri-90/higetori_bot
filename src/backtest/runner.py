@@ -175,3 +175,55 @@ def walk_forward(df: pd.DataFrame, base: Params, cash: float, grid: dict | None 
         raise ValueError(f"データが短すぎます（学習{train_days}日 + 検証{test_days}日 以上が必要）")
     curve = pd.concat(oos_curves)
     return pd.DataFrame(rows), curve, all_trades
+
+
+# ---------------------------------------------------------------- H1: 短期ショート
+
+SHORT_GRID = {
+    "entry_k": [3.0, 4.0],
+    "hold_h": [24, 72],
+    "stop_atr": [None, 3.0],
+    "bear_only": [False, True],
+}
+
+
+def short_grid(df: pd.DataFrame, cash: float, holdout_from: str | None = "2025-01-01",
+               base=None, grid: dict | None = None) -> pd.DataFrame:
+    """H1 の全組み合わせを、封印期間より前のデータで評価する。
+    前半・後半に分けた成績も出し、時期による安定性を確認する。"""
+    from src.strategy.dip_buy import Params
+    from src.strategy.momentum_short import ShortParams, add_short_indicators, simulate_short
+
+    base = base or ShortParams()
+    grid = grid or SHORT_GRID
+    ind = add_short_indicators(compute_indicators(df, Params()))
+    if holdout_from:
+        ind = ind[ind.index < pd.Timestamp(holdout_from, tz="UTC")]
+    ind = ind.iloc[24 * 210:]  # ウォームアップ除外（イベントスタディと同じ期間）
+    mid = ind.index[0] + (ind.index[-1] - ind.index[0]) / 2
+    rows = []
+    for vals in itertools.product(*grid.values()):
+        p = replace(base, **dict(zip(grid.keys(), vals)))
+        res, eq = simulate_short(ind, p, cash)
+        m = metrics(res, eq, ind["close"], cash)
+        tr = pd.DataFrame(res.trades)
+        net = tr["pnl_pct"] if len(tr) else pd.Series(dtype=float)
+        t = net.mean() / (net.std(ddof=1) / np.sqrt(len(net))) if len(net) > 1 and net.std() > 0 else np.nan
+        halves = []
+        for s, e in [(None, mid), (mid, None)]:
+            r2, eq2 = simulate_short(ind, p, cash, s, e)
+            halves.append((eq2.iloc[-1] / cash - 1, len(r2.trades)))
+        rows.append({
+            "乖離k": p.entry_k, "保有h": p.hold_h, "損切りATR": p.stop_atr or "-",
+            "下落相場のみ": "○" if p.bear_only else "-",
+            "回数": m["トレード数"], "勝率": m["勝率"],
+            "手数料前/回": tr["gross_pct"].mean() if len(tr) else np.nan,
+            "手数料後/回": net.mean() if len(tr) else np.nan, "t": t,
+            "リターン": m["リターン"], "最大DD": m["最大DD"], "PF": m["PF"],
+            "前半": halves[0][0], "前半回数": halves[0][1], "後半": halves[1][0], "後半回数": halves[1][1],
+        })
+    out = pd.DataFrame(rows)
+    out.attrs["期間"] = f"{ind.index[0]:%Y-%m-%d} 〜 {ind.index[-1]:%Y-%m-%d}"
+    out.attrs["中間"] = f"{mid:%Y-%m-%d}"
+    out.attrs["BTC"] = ind["close"].iloc[-1] / ind["close"].iloc[0] - 1
+    return out

@@ -166,3 +166,22 @@ def test_event_study_respects_holdout_and_cooldown():
     # 将来リターンは「その足の終値で買って h 時間後の終値で売った」値
     i = 1000
     assert d["fwd24"].iat[i] == pytest.approx(d["close"].iat[i + 24] / d["close"].iat[i] - 1)
+
+
+def test_short_sim_pnl_and_costs():
+    from src.strategy.momentum_short import ShortParams, simulate_short
+
+    idx = pd.date_range("2024-01-01", periods=6, freq="h", tz="UTC")
+    close = [100.0, 90.0, 90.0, 85.0, 80.0, 80.0]
+    ind = pd.DataFrame({"open": close, "high": [c + 1 for c in close], "low": [c - 1 for c in close],
+                        "close": close, "ema": 100.0, "atr": 2.0,
+                        "z": [0.0, -5.0, -5.0, -7.5, -10.0, -10.0], "bear": True}, index=idx)
+    p = ShortParams(entry_k=3, hold_h=2, slippage=0.0, taker_fee=0.001, holding_fee_per_day=0.0)
+    res, eq = simulate_short(ind, p, 1000.0)
+    # 足1でシグナル → 足2の始値90で売り → 2時間後（足3の終値85）で買い戻し
+    t = res.trades[0]
+    assert t["avg_price"] == 90.0 and t["exits"] == "time"
+    qty = 1000.0 / 90.0
+    expected = qty * (90 - 85) - 1000.0 * 0.001 - 85 * qty * 0.001
+    assert t["pnl"] == pytest.approx(expected)
+    assert len(res.trades) == 1  # z は -3 を下回ったままなので、再エントリーしない

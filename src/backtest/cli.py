@@ -155,4 +155,34 @@ def cmd_study(argv):
     print(f"\n💾 結果を {out_dir}/ に保存しました")
 
 
-COMMANDS = {"fetch": cmd_fetch, "backtest": cmd_backtest, "paper": cmd_paper, "study": cmd_study}
+def cmd_short(argv):
+    from src.backtest.runner import short_grid
+    from src.strategy.momentum_short import ShortParams
+    from src.utils.market_data import load_csv
+
+    ap = argparse.ArgumentParser(prog="main.py short")
+    ap.add_argument("--data", required=True, help="1時間足 CSV")
+    ap.add_argument("--cash", type=float, default=100_000)
+    ap.add_argument("--holdout-from", default="2025-01-01", help="この日以降は封印（'none' で封印なし）")
+    ap.add_argument("--leverage", type=float, default=1.0)
+    ap.add_argument("--taker-fee", type=float, default=ShortParams.taker_fee)
+    ap.add_argument("--holding-fee", type=float, default=ShortParams.holding_fee_per_day, help="1日あたりの建玉保有コスト")
+    a = ap.parse_args(argv)
+    holdout = None if a.holdout_from.lower() == "none" else a.holdout_from
+    base = ShortParams(leverage=a.leverage, taker_fee=a.taker_fee, holding_fee_per_day=a.holding_fee)
+    t = short_grid(load_csv(a.data), a.cash, holdout, base)
+    print(f"📉 H1 短期ショート  期間 {t.attrs['期間']}（封印: {holdout or 'なし'} 以降）  "
+          f"前半/後半の境目 {t.attrs['中間']}  同期間のBTC {t.attrs['BTC']*100:+.0f}%")
+    print(f"   コスト: テイカー {base.taker_fee:.2%} + スリッページ {base.slippage:.2%}（片道）、"
+          f"保有 {base.holding_fee_per_day:.2%}/日、レバレッジ {base.leverage}倍")
+    view = t.copy()
+    for col in ["勝率", "手数料前/回", "手数料後/回", "リターン", "最大DD", "前半", "後半"]:
+        view[col] = view[col].map(lambda v: f"{v*100:+.2f}%" if col.endswith("/回") else f"{v*100:+.1f}%")
+    view["t"] = view["t"].map(lambda v: f"{v:+.1f}")
+    view["PF"] = view["PF"].map(lambda v: f"{v:.2f}")
+    print(view.to_string(index=False))
+    os.makedirs(RESULT_DIR, exist_ok=True)
+    t.to_csv(os.path.join(RESULT_DIR, "short_grid.csv"), index=False)
+
+
+COMMANDS = {"short": cmd_short, "fetch": cmd_fetch, "backtest": cmd_backtest, "paper": cmd_paper, "study": cmd_study}
