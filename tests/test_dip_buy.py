@@ -213,3 +213,11 @@ def test_trend_trades_next_open_with_costs():
     assert trades[0]["side"] == "buy" and trades[0]["price"] == 125.0
     qty = 1000.0 / (125.0 * 1.001)
     assert eq.iloc[3] == pytest.approx(qty * 130.0)
+
+
+def test_trend_max_weight_caps_exposure():
+    from src.strategy.trend_follow import TrendParams, target_weights, to_daily
+
+    d = to_daily(synthetic(years=1, seed=4))
+    w = target_weights(d, TrendParams(rule="sma", sma_n=20, max_weight=0.5))
+    assert w.max() == pytest.approx(0.5) and w.min() >= 0

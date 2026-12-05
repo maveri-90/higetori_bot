@@ -23,6 +23,7 @@ class TrendParams:
     exit_n: int = 10
     vol_target: float | None = None  # 例: 0.5 = 年率50%
     vol_n: int = 30
+    max_weight: float = 1.0         # 保有比率の上限。急落時の損失 ≒ 保有比率 × 下落率 を抑える（#5）
     rebalance_band: float = 0.2     # 保有比率のずれがこれ未満なら売買しない（手数料の節約）
     taker_fee: float = 0.0012
     slippage: float = 0.0005
@@ -30,7 +31,8 @@ class TrendParams:
     @property
     def label(self) -> str:
         base = f"SMA{self.sma_n}" if self.rule == "sma" else f"高値{self.entry_n}日/安値{self.exit_n}日"
-        return base + (f" +ボラ調整{self.vol_target:.0%}" if self.vol_target else "")
+        return (base + (f" +ボラ調整{self.vol_target:.0%}" if self.vol_target else "")
+                + (f" 上限{self.max_weight:.0%}" if self.max_weight < 1 else ""))
 
 
 def to_daily(df_h: pd.DataFrame) -> pd.DataFrame:
@@ -63,7 +65,7 @@ def target_weights(d: pd.DataFrame, p: TrendParams) -> pd.Series:
     if p.vol_target:
         vol = np.log(c).diff().rolling(p.vol_n).std() * np.sqrt(365)
         w = w * (p.vol_target / vol).clip(upper=1.0).fillna(0.0)
-    return w
+    return w * p.max_weight
 
 
 def simulate_trend(d: pd.DataFrame, p: TrendParams, cash: float, start=None, end=None):
