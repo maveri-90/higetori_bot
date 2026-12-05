@@ -185,4 +185,37 @@ def cmd_short(argv):
     t.to_csv(os.path.join(RESULT_DIR, "short_grid.csv"), index=False)
 
 
-COMMANDS = {"short": cmd_short, "fetch": cmd_fetch, "backtest": cmd_backtest, "paper": cmd_paper, "study": cmd_study}
+def cmd_trend(argv):
+    from src.backtest.runner import trend_grid
+    from src.utils.market_data import load_csv
+
+    ap = argparse.ArgumentParser(prog="main.py trend")
+    ap.add_argument("--data", required=True, help="1時間足 CSV（日足に変換して使う）")
+    ap.add_argument("--cash", type=float, default=100_000)
+    ap.add_argument("--holdout-from", default="2025-01-01", help="この日以降は封印（'none' で封印なし）")
+    ap.add_argument("--no-stress", action="store_true", help="ストレステストを省略")
+    a = ap.parse_args(argv)
+    holdout = None if a.holdout_from.lower() == "none" else a.holdout_from
+    t, st = trend_grid(load_csv(a.data), a.cash, holdout, stress=not a.no_stress)
+    bh = t.attrs["BTC"]
+    pc = lambda v: f"{v*100:+.0f}%"
+    print(f"📈 案A 日足トレンドフォロー  期間 {t.attrs['期間']}（封印: {holdout or 'なし'} 以降）  前半/後半の境目 {t.attrs['中間']}")
+    print(f"   BTC保有: 全期間 年率 {pc(bh['全期間']['年率'])} 最大DD {pc(bh['全期間']['最大DD'])} シャープ {bh['全期間']['シャープ']:.2f}"
+          f" ／ 前半 年率 {pc(bh['前半']['年率'])} DD {pc(bh['前半']['最大DD'])} ／ 後半 年率 {pc(bh['後半']['年率'])} DD {pc(bh['後半']['最大DD'])}")
+    view = t.copy()
+    for col in ["リターン", "年率", "最大DD", "前半年率", "前半DD", "後半年率", "後半DD"]:
+        view[col] = view[col].map(pc)
+    view["シャープ"] = view["シャープ"].map(lambda v: f"{v:.2f}")
+    print(view.to_string(index=False))
+    os.makedirs(RESULT_DIR, exist_ok=True)
+    t.to_csv(os.path.join(RESULT_DIR, "trend_grid.csv"), index=False)
+    if len(st):
+        print("\n=== ストレステスト（ショック開始日を毎月ずらし、開始から120日間の最大下落） ===")
+        v = st.copy()
+        for col in ["戦略 中央値", "戦略 最悪", "BTC 中央値", "保有中に起きた割合"]:
+            v[col] = v[col].map(pc if col != "保有中に起きた割合" else (lambda x: f"{x*100:.0f}%"))
+        print(v.to_string(index=False))
+        st.to_csv(os.path.join(RESULT_DIR, "trend_stress.csv"), index=False)
+
+
+COMMANDS = {"trend": cmd_trend, "short": cmd_short, "fetch": cmd_fetch, "backtest": cmd_backtest, "paper": cmd_paper, "study": cmd_study}

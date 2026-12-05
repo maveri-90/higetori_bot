@@ -227,3 +227,54 @@ def short_grid(df: pd.DataFrame, cash: float, holdout_from: str | None = "2025-0
     out.attrs["中間"] = f"{mid:%Y-%m-%d}"
     out.attrs["BTC"] = ind["close"].iloc[-1] / ind["close"].iloc[0] - 1
     return out
+
+
+# ---------------------------------------------------------------- 案A: 日足トレンドフォロー
+
+def trend_grid_params():
+    """事前に固定した 10 通り（docs/research_log.md #4）。"""
+    from src.strategy.trend_follow import TrendParams
+
+    rules = [TrendParams(rule="sma", sma_n=50), TrendParams(rule="sma", sma_n=100), TrendParams(rule="sma", sma_n=200),
+             TrendParams(rule="donchian", entry_n=20, exit_n=10), TrendParams(rule="donchian", entry_n=55, exit_n=20)]
+    return [replace(r, vol_target=v) for r in rules for v in (None, 0.5)]
+
+
+def trend_grid(df_h: pd.DataFrame, cash: float, holdout_from: str | None = "2025-01-01",
+               start: str = "2018-07-30", stress: bool = True):
+    from src.strategy.trend_follow import SHOCKS, perf, simulate_trend, stress_test, to_daily
+
+    d = to_daily(df_h)
+    if holdout_from:
+        d = d[d.index < pd.Timestamp(holdout_from)]
+    s = pd.Timestamp(start)
+    mid = s + (d.index[-1] - s) / 2
+    hold = d.loc[s:, "close"]
+    bh = {"全期間": perf(hold / hold.iloc[0] * cash, cash)}
+    for name, a, b in [("前半", s, mid), ("後半", mid, None)]:
+        h = d.loc[a:b, "close"]
+        bh[name] = perf(h / h.iloc[0] * cash, cash)
+    rows, stress_rows = [], []
+    for p in trend_grid_params():
+        eq, trades = simulate_trend(d, p, cash, s, None)
+        m = perf(eq, cash)
+        w = eq.copy()
+        row = {"ルール": p.label, "リターン": m["リターン"], "年率": m["年率"], "最大DD": m["最大DD"],
+               "シャープ": m["シャープ"], "売買回数": len(trades)}
+        for name, a, b in [("前半", s, mid), ("後半", mid, None)]:
+            e2, _ = simulate_trend(d, p, cash, a, b)
+            m2 = perf(e2, cash)
+            row[f"{name}年率"] = m2["年率"]
+            row[f"{name}DD"] = m2["最大DD"]
+        rows.append(row)
+        if stress:
+            for kind in SHOCKS:
+                st = stress_test(d, p, kind)
+                stress_rows.append({"ルール": p.label, "ショック": kind, "試行": len(st),
+                                    "戦略 中央値": st["戦略の最大下落"].median(),
+                                    "戦略 最悪": st["戦略の最大下落"].min(),
+                                    "BTC 中央値": st["BTCの最大下落"].median(),
+                                    "保有中に起きた割合": (st["保有比率"] > 0).mean()})
+    out = pd.DataFrame(rows)
+    out.attrs.update({"期間": f"{s:%Y-%m-%d} 〜 {d.index[-1]:%Y-%m-%d}", "中間": f"{mid:%Y-%m-%d}", "BTC": bh})
+    return out, pd.DataFrame(stress_rows)

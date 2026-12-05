@@ -185,3 +185,31 @@ def test_short_sim_pnl_and_costs():
     expected = qty * (90 - 85) - 1000.0 * 0.001 - 85 * qty * 0.001
     assert t["pnl"] == pytest.approx(expected)
     assert len(res.trades) == 1  # z は -3 を下回ったままなので、再エントリーしない
+
+
+def test_trend_weights_no_lookahead_and_shock_keeps_past():
+    from src.strategy.trend_follow import TrendParams, apply_shock, target_weights, to_daily
+
+    d = to_daily(synthetic(years=2, seed=21))
+    for p in [TrendParams(rule="sma", sma_n=50), TrendParams(rule="donchian", entry_n=20, exit_n=10, vol_target=0.5)]:
+        full = target_weights(d, p)
+        cut = target_weights(d.iloc[:400], p)
+        pd.testing.assert_series_equal(full.iloc[:400], cut, check_names=False)
+    shocked = apply_shock(d, 300, "1日で-30%")
+    pd.testing.assert_frame_equal(shocked.iloc[:300], d.iloc[:300])
+    assert shocked["open"].iat[300] == pytest.approx(d["open"].iat[300] * 0.7)
+
+
+def test_trend_trades_next_open_with_costs():
+    from src.strategy.trend_follow import TrendParams, simulate_trend
+
+    idx = pd.date_range("2024-01-01", periods=5, freq="D")
+    close = [100.0, 100.0, 120.0, 130.0, 90.0]
+    d = pd.DataFrame({"open": [100.0, 100.0, 110.0, 125.0, 95.0], "high": 200.0, "low": 1.0,
+                      "close": close, "volume": 1.0}, index=idx)
+    p = TrendParams(rule="sma", sma_n=2, taker_fee=0.001, slippage=0.0)
+    eq, trades = simulate_trend(d, p, 1000.0)
+    # 3日目の終値(120) > SMA2(110) → 4日目の始値 125 で買い
+    assert trades[0]["side"] == "buy" and trades[0]["price"] == 125.0
+    qty = 1000.0 / (125.0 * 1.001)
+    assert eq.iloc[3] == pytest.approx(qty * 130.0)
