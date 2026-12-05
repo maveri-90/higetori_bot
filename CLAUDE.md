@@ -110,7 +110,7 @@ BTC の急落局面向けに、ひげ検知（1分足）とは別の短期戦略
 - 過剰最適化を避けるため、2025-01-01 以降のデータは最終確認用に封印（`--holdout-from` で変更可）
 - `src/utils/market_data.py`: ccxt にプロキシ設定を渡す処理、bitbank 日足の取得不具合の回避
 
-
+## 技術仕様
 
 ### 依存関係
 - **WebSocket**: websockets 12.0
