@@ -1,3 +1,5 @@
 date,candidate,open,target,weight,equity,halted
 2026-12-05,donchian55_20,8261806,0.0,0.0,100000,False
 2026-12-05,sma50,8261806,0.0,0.0,100000,False
+2026-12-06,donchian55_20,6899102,0.0,0.0,100000,False
+2026-12-06,sma50,6899102,0.0,0.0,100000,False
