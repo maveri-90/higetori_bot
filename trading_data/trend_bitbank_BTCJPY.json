@@ -2,20 +2,20 @@
  "donchian55_20": {
   "money": 100000.0,
   "btc": 0.0,
-  "last_date": "2026-12-10",
+  "last_date": "2026-12-11",
   "started": "2026-12-05"
  },
  "sma50": {
   "money": 100000.0,
   "btc": 0.0,
-  "last_date": "2026-12-10",
+  "last_date": "2026-12-11",
   "started": "2026-12-05"
  },
  "manual": {
   "money": 100000.0,
   "btc": 0.0,
   "in_pos": false,
-  "last_date": "2026-12-10",
+  "last_date": "2026-12-11",
   "started": "2026-12-06",
   "skip_until": ""
  },
@@ -23,6 +23,6 @@
   "level": null,
   "equity": 100000.0,
   "fills": 0,
-  "last_date": "2026-12-10"
+  "last_date": "2026-12-11"
  }
 }
