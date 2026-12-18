@@ -20,6 +20,21 @@ import os
 from datetime import datetime
 
 
+def currency_mark(symbol: str) -> str:
+    """通貨ペアの決済通貨から表示用の記号を決める（BTC/JPY → ¥、BTC/USD・BTC/USDT → $）。"""
+    quote = symbol.split("/")[-1].split(":")[0].upper()
+    if quote == "JPY":
+        return "¥"
+    if quote in ("USD", "USDT", "USDC"):
+        return "$"
+    return quote + " "
+
+
+def money(v: float, cur: str = "¥") -> str:
+    """金額・価格の表示（例: ¥7,422,617 / $45,005）。"""
+    return f"{cur}{v:,.0f}"
+
+
 def load_onchain_action(path: str | None, now: datetime) -> dict:
     """onchain-watch の action.json を読み、期限内なら {"active", "until_jst", "reason"} を返す。
     読めないときは {"active": "unknown", ...}（売買の合図はそのまま出し、確認できなかったことを添える）。"""
@@ -64,11 +79,11 @@ def decide_manual(in_pos: bool, trend_w: float, prev_trend_w: float | None, onch
     return {"kind": "buy", "weight": trend_w, "amount": trend_w * equity, "reason": why}
 
 
-def headline(sig: dict, open_px: float, cash: float) -> str:
+def headline(sig: dict, open_px: float, cash: float, cur: str = "¥") -> str:
     k = sig["kind"]
     if k == "buy":
-        return (f"やること: 買う — 約¥{sig['amount']:,.0f}（資金の {sig['weight']:.0%}、"
-                f"今日の始値 ¥{open_px:,.0f} なら約 {sig['amount'] / open_px:.4f} BTC）")
+        return (f"やること: 買う — 約{money(sig['amount'], cur)}（資金の {sig['weight']:.0%}、"
+                f"今日の始値 {money(open_px, cur)} なら約 {sig['amount'] / open_px:.4f} BTC）")
     if k == "sell":
         return "やること: 売る — 持っている BTC を全部売る"
     if k == "skip":
@@ -84,7 +99,8 @@ WICK_SIZE = 0.10       # 1回の金額 = 資金の 10%
 WICK_EXIT_COST = 0.0012 + 0.002
 
 
-def decide_wick(level: float | None, prev_close: float, onchain_active: str, halted: bool) -> dict:
+def decide_wick(level: float | None, prev_close: float, onchain_active: str, halted: bool,
+                cur: str = "¥") -> dict:
     """置いておく買い指値の指示。place = 置く・置き直す / cancel = 取り消す / none = そのまま。"""
     if halted or onchain_active == "stop":
         if level:
@@ -96,7 +112,7 @@ def decide_wick(level: float | None, prev_close: float, onchain_active: str, hal
         return {"kind": "place", "level": new, "reason": "指値を新しく置く（前日終値の -15%）"}
     if abs(new / level - 1) > WICK_MOVE:
         return {"kind": "place", "level": new,
-                "reason": f"前日終値が動き、今の指値 ¥{level:,.0f} から {new / level - 1:+.1%} ずれたため置き直す"}
+                "reason": f"前日終値が動き、今の指値 {money(level, cur)} から {new / level - 1:+.1%} ずれたため置き直す"}
     return {"kind": "none", "level": level, "reason": "今の指値のまま"}
 
 
@@ -108,10 +124,10 @@ def wick_fill(bars, level: float):
     return min(level, float(hit["open"].iloc[0])), hit.index[0]
 
 
-def wick_headline(sig: dict, cash: float) -> str:
+def wick_headline(sig: dict, cash: float, cur: str = "¥") -> str:
     if sig["kind"] == "place":
         amt = cash * WICK_SIZE
-        return (f"指値: 買い指値を置く — ¥{sig['level']:,.0f} で 約 {amt / sig['level']:.4f} BTC（¥{amt:,.0f}分）。"
+        return (f"指値: 買い指値を置く — {money(sig['level'], cur)} で 約 {amt / sig['level']:.4f} BTC（{money(amt, cur)}分）。"
                 f"前に置いた指値があれば取り消してから。約定したら、その日の23時台に成行で全部売る")
     if sig["kind"] == "cancel":
         return "指値: 置いている買い指値を取り消す"

@@ -10,6 +10,15 @@ set -uo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DATA_BRANCH="${DATA_BRANCH:-paper-trading-data}"
+# 売買の指示を出す市場。既定はドル建て（Bitstamp の BTC/USD、仮想資金 $1,000）。
+# 円建て（bitbank BTC/JPY）に戻すときは MARKET=jpy を付けて実行する。
+MARKET="${MARKET:-usd}"
+if [ "$MARKET" = "jpy" ]; then
+  EXCHANGE="${EXCHANGE:-bitbank}"; SYMBOL="${SYMBOL:-BTC/JPY}"; CASH="${CASH:-100000}"; STATE_SUB="${STATE_SUB:-trading_data}"
+else
+  EXCHANGE="${EXCHANGE:-bitstamp}"; SYMBOL="${SYMBOL:-BTC/USD}"; CASH="${CASH:-1000}"; STATE_SUB="${STATE_SUB:-trading_data_usd}"
+fi
+STATE_FILE="trend_${EXCHANGE}_${SYMBOL//\//}.json"
 WT="${REPO_DIR}/.paper_state"
 TODAY="$(TZ=Asia/Tokyo date +%F)"
 NOW="$(TZ=Asia/Tokyo date '+%F %H:%M')"
@@ -41,10 +50,11 @@ fi
 [ -f "$ONCHAIN" ] || echo "⚠️ onchain-watch の監視の状態を取得できませんでした（売買の合図だけで判定します）"
 
 # --- ペーパートレードを実行（手動売買の指示「やること」も出す）
-python3 main.py paper-trend --once --state-dir "$WT/trading_data" --onchain-action "$ONCHAIN" 2>&1 | grep -v "^ *[╔║╚]" | sed '/^\s*$/d'
+python3 main.py paper-trend --once --exchange "$EXCHANGE" --symbol "$SYMBOL" --cash "$CASH" \
+  --state-dir "$WT/$STATE_SUB" --halt-file "$WT/trading_data/HALT" --onchain-action "$ONCHAIN" 2>&1 | grep -v "^ *[╔║╚]" | sed '/^\s*$/d'
 
 # --- 本日分が処理されたか確認
-STATUS="$(python3 - "$WT/trading_data/trend_bitbank_BTCJPY.json" "$TODAY" <<'EOF'
+STATUS="$(python3 - "$WT/$STATE_SUB/$STATE_FILE" "$TODAY" <<'EOF'
 import json, sys
 try:
     st = json.load(open(sys.argv[1], encoding="utf-8"))

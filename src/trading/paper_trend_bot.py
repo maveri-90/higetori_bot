@@ -21,8 +21,9 @@ from typing import Callable
 import pandas as pd
 
 from src.strategy.trend_follow import TrendParams, rebalance, target_weights, to_daily
-from src.trading.manual_signal import (WICK_EXIT_COST, WICK_SIZE, decide_manual, decide_wick, headline,
-                                       load_onchain_action, wick_fill, wick_headline)
+from src.trading.manual_signal import (WICK_EXIT_COST, WICK_SIZE, currency_mark, decide_manual, decide_wick,
+                                       headline, load_onchain_action, wick_fill, wick_headline)
+from src.trading.manual_signal import money as fmt_money
 from src.utils.market_data import fetch_ohlcv_range, index_ms, load_csv, to_frame
 
 HOUR_MS = 3_600_000
@@ -48,6 +49,7 @@ class PaperTrendBot:
                  manual_candidate: str | None = "donchian55_20", onchain_action: str | None = None):
         self.candidates = candidates
         self.exchange, self.symbol, self.cash = exchange, symbol, float(cash)
+        self.cur = currency_mark(symbol)  # 表示用の通貨記号（BTC/JPY → ¥、BTC/USD → $）
         self.state_dir = state_dir
         os.makedirs(state_dir, exist_ok=True)
         tag = f"{exchange}_{symbol.replace('/', '')}"
@@ -124,7 +126,7 @@ class PaperTrendBot:
         halted = os.path.exists(self.halt_file)
         if halted:
             print(f"⛔ 緊急停止ファイル {self.halt_file} があります → 全て売却し、新規の買いは行いません")
-        print(f"[{_jst_now(now):%Y-%m-%d %H:%M}] 前日終値 ¥{done['close'].iloc[-1]:,.0f}  本日始値 ¥{open_px:,.0f}")
+        print(f"[{_jst_now(now):%Y-%m-%d %H:%M}] 前日終値 {fmt_money(done['close'].iloc[-1], self.cur)}  本日始値 {fmt_money(open_px, self.cur)}")
         for name, p in self.candidates.items():
             st = self.state[name]
             if st["last_date"] == str(today):
@@ -138,10 +140,10 @@ class PaperTrendBot:
             eq = money + btc * open_px
             w = btc * open_px / eq if eq > 0 else 0.0
             if tr:
-                print(f"  🔔 {name}: {'買い' if tr['side'] == 'buy' else '売り'} {tr['qty']:.6f} BTC @¥{tr['price']:,.0f}")
+                print(f"  🔔 {name}: {'買い' if tr['side'] == 'buy' else '売り'} {tr['qty']:.6f} BTC @{fmt_money(tr['price'], self.cur)}")
                 self._append(self.trade_log, ["date", "candidate", "side", "price", "qty", "target"],
                              [str(today), name, tr["side"], round(tr["price"]), tr["qty"], round(tgt, 4)])
-            print(f"  {name:<14} 目標 {tgt:.0%} / 保有 {w:.0%}  評価額 ¥{eq:,.0f}（開始 {st['started']} から {eq / self.cash - 1:+.2%}）")
+            print(f"  {name:<14} 目標 {tgt:.0%} / 保有 {w:.0%}  評価額 {fmt_money(eq, self.cur)}（開始 {st['started']} から {eq / self.cash - 1:+.2%}）")
             self._append(self.daily_log, ["date", "candidate", "open", "target", "weight", "equity", "halted"],
                          [str(today), name, round(open_px), round(tgt, 4), round(w, 4), round(eq), halted])
         if self.manual_candidate and self.state["manual"]["last_date"] != str(today):
@@ -173,7 +175,7 @@ class PaperTrendBot:
         st["last_date"] = str(today)
         st["started"] = st["started"] or str(today)
         eq = st["money"] + st["btc"] * open_px
-        head = headline(sig, open_px, self.cash)
+        head = headline(sig, open_px, self.cash, self.cur)
         print()
         print(head)
         print(f"  理由: {sig['reason']}")
@@ -181,13 +183,13 @@ class PaperTrendBot:
         last_close = float(done["close"].iloc[-1])
         if st["in_pos"]:
             lvl = float(done["low"].iloc[-cp.exit_n:].min())
-            guide = f"売りの目安: 日足の終値（JST 0時区切り）が ¥{lvl:,.0f} を割ったら（前日終値から {lvl / last_close - 1:+.1%}）"
+            guide = f"売りの目安: 日足の終値（JST 0時区切り）が {fmt_money(lvl, self.cur)} を割ったら（前日終値から {lvl / last_close - 1:+.1%}）"
         else:
             lvl = float(done["high"].iloc[-cp.entry_n:].max())
-            guide = f"買いの目安: 日足の終値（JST 0時区切り）が ¥{lvl:,.0f} を超えたら（前日終値から {lvl / last_close - 1:+.1%}）"
+            guide = f"買いの目安: 日足の終値（JST 0時区切り）が {fmt_money(lvl, self.cur)} を超えたら（前日終値から {lvl / last_close - 1:+.1%}）"
         print(f"  {guide}")
         print(f"  監視の合図: {onchain['active']}" + (f"（{onchain['until_jst']} JST まで）" if onchain["until_jst"] else ""))
-        print(f"  手動ルールの仮想成績: 評価額 ¥{eq:,.0f}（{eq / self.cash - 1:+.2%}）、"
+        print(f"  手動ルールの仮想成績: 評価額 {fmt_money(eq, self.cur)}（{eq / self.cash - 1:+.2%}）、"
               f"{'保有中' if st['in_pos'] else '保有なし'}")
         print(f"MANUAL={sig['kind']}")
         with open(self.manual_path, "w", encoding="utf-8") as f:
@@ -214,7 +216,7 @@ class PaperTrendBot:
             self._append(os.path.join(self.state_dir, "wick_trades.csv"), ["date", "fill_time", "fill", "exit", "ret"],
                          [str(yesterday.date()), f"{at:%H:%M}", round(px), round(prev_close), round(ret, 4)])
         onchain = load_onchain_action(self.onchain_action, now_jst)
-        sig = decide_wick(st["level"], prev_close, onchain["active"], halted)
+        sig = decide_wick(st["level"], prev_close, onchain["active"], halted, self.cur)
         if sig["kind"] == "place":
             st["level"] = sig["level"]
         elif sig["kind"] == "cancel":
@@ -223,12 +225,12 @@ class PaperTrendBot:
         kind = "filled" if filled else sig["kind"]
         print()
         if filled:
-            print(f"指値: 昨日 {filled[1]:%H:%M} ごろ ¥{filled[0]:,.0f} で約定したはず — まだ売っていなければ今すぐ成行で売る"
-                  f"（ルールでは昨日の終値 ¥{prev_close:,.0f} で売却、{ret:+.2%}）")
-        print(wick_headline(sig, self.cash))
+            print(f"指値: 昨日 {filled[1]:%H:%M} ごろ {fmt_money(filled[0], self.cur)} で約定したはず — まだ売っていなければ今すぐ成行で売る"
+                  f"（ルールでは昨日の終値 {fmt_money(prev_close, self.cur)} で売却、{ret:+.2%}）")
+        print(wick_headline(sig, self.cash, self.cur))
         print(f"  理由: {sig['reason']}")
-        print(f"  ひげ取りの仮想成績: 評価額 ¥{st['equity']:,.0f}（約定 {st['fills']}回）、"
-              f"今の指値 {'¥' + format(st['level'], ',.0f') if st['level'] else 'なし'}")
+        print(f"  ひげ取りの仮想成績: 評価額 {fmt_money(st['equity'], self.cur)}（約定 {st['fills']}回）、"
+              f"今の指値 {fmt_money(st['level'], self.cur) if st['level'] else 'なし'}")
         print(f"WICK={kind}")
 
     @staticmethod

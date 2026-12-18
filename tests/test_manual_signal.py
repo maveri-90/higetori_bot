@@ -78,3 +78,16 @@ def test_wick_fill():
     bars = pd.DataFrame({"open": [100, 95, 84, 90], "low": [94, 84.9, 80, 88]}, index=idx)
     assert wick_fill(bars, 85) == (84, idx[2])  # 84.9 は 0.2% 未満の割り込みなので約定しない。次の足は始値 84 で約定
     assert wick_fill(bars, 70) is None
+
+
+def test_currency_follows_symbol():
+    from src.trading.manual_signal import currency_mark, decide_wick, money, wick_headline
+    assert currency_mark("BTC/JPY") == "¥"
+    assert currency_mark("BTC/USD") == "$" and currency_mark("BTC/USDT") == "$"
+    assert money(45950.6, "$") == "$45,951"
+    sig = decide_wick(None, 46000.0, "none", False, "$")
+    assert "$39,100" in wick_headline(sig, 1000.0, "$") and "$100分" in wick_headline(sig, 1000.0, "$")
+    moved = decide_wick(39100.0, 50000.0, "none", False, "$")
+    assert moved["kind"] == "place" and "$39,100" in moved["reason"]
+    buy = decide_manual(False, 0.25, 0.0, NONE, False, 1000.0)
+    assert "約$250" in headline(buy, 46000.0, 1000.0, "$")

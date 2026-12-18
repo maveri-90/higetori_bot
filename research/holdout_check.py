@@ -23,7 +23,7 @@ CANDIDATES = {
 
 
 def main():
-    d = to_daily(load_csv(str(ROOT / "data" / "bitbank_BTCJPY_1h.csv")))
+    d = to_daily(load_csv(sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "data" / "bitbank_BTCJPY_1h.csv")))
     # 最新日は未確定の足なので除く
     d = d.iloc[:-1] if d.index[-1].date() == pd.Timestamp.now(tz="Asia/Tokyo").date() else d
     hold = d.loc[START:, "close"]
@@ -57,7 +57,7 @@ def main():
 
     print("\n=== 2026年11〜12月（今回の暴落）の動き ===")
     seg = d.loc["2026-11-01":, "close"]
-    print(f"  BTC: {seg.iloc[0]:,.0f} → 高値 {seg.max():,.0f} → {seg.iloc[-1]:,.0f} 円（11/1比 {seg.iloc[-1]/seg.iloc[0]*100-100:+.1f}%）")
+    print(f"  BTC: {seg.iloc[0]:,.0f} → 高値 {seg.max():,.0f} → {seg.iloc[-1]:,.0f}（11/1比 {seg.iloc[-1]/seg.iloc[0]*100-100:+.1f}%）")
     for name, (eq, trades, w) in curves.items():
         e = eq.loc["2026-11-01":]
         last_sell = [tr for tr in trades if tr["side"] == "sell"]

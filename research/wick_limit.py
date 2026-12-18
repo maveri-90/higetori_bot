@@ -61,7 +61,7 @@ def stats(r: pd.Series) -> str:
 
 
 def main():
-    h = load_csv(str(ROOT / "data/bitbank_BTCJPY_1h.csv"))
+    h = load_csv(sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "data/bitbank_BTCJPY_1h.csv"))
     d = to_daily(h)
     for x in (0.10, 0.15, 0.20):
         for exit_days, ylab in ((1, "Y1 その日の終値"), (2, "Y2 翌日の終値")):

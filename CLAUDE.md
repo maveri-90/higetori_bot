@@ -115,6 +115,14 @@ BTC の急落局面向けに、ひげ検知（1分足）とは別の短期戦略
 - `src/trading/manual_signal.py` を追加: 普段は取引しない人向けの手動売買の指示（買う／買い見送り／売る）。候補1（高値55日/安値20日）の合図に onchain-watch の `state/action.json`（期限内の caution / stop）を重ね、ペーパートレードの実行時に `trading_data/manual_signal.json` と `MANUAL=` 行を出す。同じ指示どおりの仮想売買も `manual` として記録
 - 深い指値のひげ取り（研究ログ #8 で合格）: 前日終値 -15% に資金10%の買い指値、約定したらその日の終値で売る。`manual_signal.decide_wick` で「置く／置き直す（3%以上ずれたら）／取り消す（監視の stop・HALT）」を決め、ペーパートレードで `WICK=` 行と `trading_data/wick_trades.csv` を出す
 
+### 2026-12-18 - 手動売買の指示をドル建て（BTC/USD）に変更
+
+- `scripts/cloud_paper_run.sh` の既定を Bitstamp の BTC/USD・仮想資金 $1,000・記録先 `trading_data_usd/` に変更（`MARKET=jpy` で従来の bitbank BTC/JPY）。緊急停止は引き続き `trading_data/HALT`
+- `manual_signal.currency_mark` / `money` を追加し、指示・ログの価格表示を通貨ペアに合わせて ¥ / $ で出すようにした
+- `research/holdout_check.py`・`research/wick_limit.py` にデータの CSV パスを引数で渡せるようにした
+- #4・#6・#8 を BTC/USD で再実行し、結論が変わらないことを確認（研究ログ #9）。Binance（本家）はクラウドから HTTP 451 で接続不可
+- ペーパートレード内の変数 `money`（現金）と表示用関数が衝突するため、`paper_trend_bot.py` では `fmt_money` として import している
+
 ## 技術仕様
 
 ### 依存関係

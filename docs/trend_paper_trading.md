@@ -68,6 +68,9 @@ PC の状態に関係なく動かすため、Claude の定期タスクで毎日 
 2回目は1回目が失敗したときの予備で、成功していれば「処理済み」で終わります。
 
 - 実行内容: `bash scripts/cloud_paper_run.sh`
+- 市場: **2026-12-18 からドル建て**（Bitstamp の BTC/USD、仮想資金 $1,000、記録は `trading_data_usd/`）。指示の価格・金額も $ で出る。
+  円建て（bitbank BTC/JPY、`trading_data/`）に戻すときは `MARKET=jpy bash scripts/cloud_paper_run.sh`。検証結果は研究ログ #9
+- 緊急停止ファイルは、どちらの市場でも `trading_data/HALT` を見る
   1. 記録用ブランチ `paper-trading-data` を取得（なければ作成）
   2. `python main.py paper-trend --once` を実行
   3. 本日分が処理されたかを確認し、`trading_data/run_log.csv` に結果を記録
